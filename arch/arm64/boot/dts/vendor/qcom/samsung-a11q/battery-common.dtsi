@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-2.0-only
+&mtp_batterydata {
+	qcom,batt-id-range-pct = <15>;
+	#include "Huaqin_QL1871_SCUD_4000mAH_averaged_MasterSlave_PMI632.dtsi"
+	#include "Huaqin_QL1871_ATL_4000mAH_averaged_MasterSlave_PMI632.dtsi"
+	#include "Huaqin_QL1871_ATL_5000mAH_averaged_MasterSlave_PMI632.dtsi"
+	#include "Huaqin_QL1871_SCUD_5000mAH_averaged_MasterSlave_PMI632.dtsi"
+	#include "Huaqin_QL1871_SDI_4000mAH_averaged_MasterSlave_PMI632.dtsi"
+};
+
+&pmi632_qg {
+	qcom,battery-data = <&mtp_batterydata>;
+	qcom,qg-iterm-ma = <280>;
+	qcom,vbatt-empty-mv = <3000>;
+	qcom,vbatt-empty-cold-mv = <2800>;
+	qcom,vbatt-cutoff-mv = <3400>;
+	qcom,s3-entry-ibat-ua = <18000>;
+	qcom,s3-exit-ibat-ua = <38000>;
+	io-channels = <&pmi632_vadc ADC_BAT_THERM_PU1>,
+		      <&pmi632_vadc ADC_BAT_ID_PU2>;
+	io-channel-names = "batt-therm", "batt-id";
+};
+
+&pmi632_charger {
+	qcom,battery-data = <&mtp_batterydata>;
+	qcom,chg-term-src = <1>;
+	qcom,chg-term-current-ma = <(-180)>;
+	qcom,fcc-max-ua = <3000000>;
+	qcom,usb-icl-ua = <1800000>;
+	qcom,fv-max-uv = <4400000>;
+	qcom,float-option = <2>;
+	qcom,auto-recharge-vbat-mv = <4330>;
+	qcom,thermal-mitigation
+		= <2700000 2300000 2000000 1500000 1000000 800000 500000>;
+};

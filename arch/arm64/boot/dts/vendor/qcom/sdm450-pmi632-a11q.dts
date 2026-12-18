@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+
+#include "sdm450.dtsi"
+#include "sdm450-pmi632.dtsi"
+
+/ {
+	model = "Qualcomm Technologies, Inc. SDM450 + PMI632 SOC";
+	compatible = "qcom,sdm450";
+	/* Samsung aboot matches pmic-id <0x16 0x25 0x0 0x0> for A11/M11 */
+	qcom,pmic-id = <0x16 0x25 0x0 0x0>;
+	qcom,pmic-name = "PMI632";
+
+	reserved-memory {
+		sec_debug_region: sec_debug_region@9F000000 {
+			compatible = "removed-dma-pool";
+			no-map;
+			reg = <0x0 0x9F000000 0x0 0x00900000>;
+		};
+
+		ss_plog@9F900000 {
+			compatible = "ss_plog";
+			no-map;
+			reg = <0x0 0x9F900000 0x0 0x00200000>;
+		};
+
+		ramoops_mem: ramoops@9FB00000 {
+			compatible = "ramoops";
+			reg = <0x0 0x9FB00000 0x0 0x100000>;
+			record-size = <0x40000>;
+			console-size = <0x40000>;
+			ftrace-size = <0x40000>;
+			pmsg-size = <0x40000>;
+		};
+	};
+};
+
+&soc {
+	led_flash0: qcom,camera-flash {
+		cell-index = <0>;
+		compatible = "qcom,camera-flash";
+		qcom,flash-type = <1>;
+		qcom,flash-source = <&pmi632_flash0 &pmi632_flash1>;
+		qcom,torch-source = <&pmi632_torch0 &pmi632_torch1>;
+		qcom,switch-source = <&pmi632_switch0>;
+	};
+};

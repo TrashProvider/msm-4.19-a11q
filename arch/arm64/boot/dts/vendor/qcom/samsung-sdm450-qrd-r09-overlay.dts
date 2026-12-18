@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/iio/qcom,spmi-vadc.h>
+
+#include "msm8953-qrd-sku3.dtsi"
+#include "samsung-a11q/sdm450-hs70-platform-common.dtsi"
+
+/ {
+	model = "SAMSUNG SDM450 QRD MP4";
+	qcom,board-id = <0xb 0xf9>;
+};

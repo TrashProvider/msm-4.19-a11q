@@ -452,6 +452,10 @@ sdm630-mtp.dtb \
 endif
 
 ifeq ($(CONFIG_BUILD_ARM64_DT_OVERLAY),y)
+ifeq ($(CONFIG_MACH_SAMSUNG_A11Q),y)
+dtbo-$(CONFIG_MACH_SAMSUNG_A11Q) += samsung-sdm450-qrd-r09-overlay.dtbo
+samsung-sdm450-qrd-r09-overlay.dtbo-base := sdm450-pmi632-a11q.dtb
+else
 dtbo-$(CONFIG_ARCH_MSM8953) += msm8953-mtp-overlay.dtbo \
 	msm8953-cdp-overlay.dtbo \
 	msm8953-rcm-overlay.dtbo \
@@ -532,6 +536,7 @@ sdm632-rcm-overlay.dtbo-base := sdm632.dtb \
 	sdm632-pm8004.dtb
 sdm632-qrd-overlay.dtbo-base := sdm632.dtb \
 	sdm632-pm8004.dtb
+endif
 
 else
 ifeq ($(CONFIG_MACH_XIAOMI_MSM8953),y)

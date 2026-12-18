@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include <dt-bindings/gpio/gpio.h>
+
+#include "zql1879-tps61280.dtsi"
+#include "sdm450-fingerprint.dtsi"
+#include "display/sdm450-zql1871-display.dtsi"
+#include "battery-common.dtsi"
+#include "audio-common.dtsi"
+#include "zql1871-key.dtsi"
+#include "zql1871-tp.dtsi"
+#include "sdcard-hs70.dtsi"
+#include "zql187x-sdhc1.dtsi"
+#include "zql187x-usb-eye-diagram.dtsi"
+#include "sdm450-hs70-afc.dtsi"
+#include "sdm450-sec-pm.dtsi"
