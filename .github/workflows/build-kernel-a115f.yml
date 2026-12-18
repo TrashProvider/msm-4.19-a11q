@@ -1,0 +1,202 @@
+name: Build Scamsung SM-A115F (a11q) 4.19 kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      suffix:
+        description: 'Custom kernel suffix (e.g. nleloc)'
+        required: false
+        default: ''
+        type: string
+      integrate_ksu:
+        description: 'Integrate KernelSU'
+        required: false
+        default: true
+        type: boolean
+      ksu_repo:
+        description: 'Override KSU repo URL (blank for RexxSU)'
+        required: false
+        default: ''
+        type: string
+      integrate_nm:
+        description: 'Integrate NoMount'
+        required: false
+        default: true
+        type: boolean
+      nm_repo:
+        description: 'Override NoMount repo URL (blank for default)'
+        required: false
+        default: ''
+        type: string
+      custom_configs:
+        description: 'Extra configs (space-separated)'
+        required: false
+        default: 'KSU_HACK_ARM64_BRANCH_LINK=y'
+        type: string
+      disable_ccache:
+        description: 'Disable CCache (Clean build)'
+        required: false
+        default: false
+        type: boolean
+
+
+jobs:
+  build-kernel:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bc bison flex libssl-dev libelf-dev \
+            ccache cpio zip unzip git python3 clang lld llvm \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi device-tree-compiler
+
+      - name: Integrate KernelSU / NoMount
+        if: inputs.integrate_ksu || inputs.integrate_nm
+        env:
+          KSU: ${{ inputs.integrate_ksu && '1' || '0' }}
+          NM: ${{ inputs.integrate_nm && '1' || '0' }}
+          OVERWRITE_KSU_REPO: ${{ inputs.ksu_repo }}
+          OVERWRITE_NM_REPO: ${{ inputs.nm_repo }}
+        run: bash add_ksu.sh
+
+      - name: Fetch mkdtimg & ufdt_apply_overlay
+        run: |
+          mkdir -p sdm450-tools/tools
+          curl -fsSL -o sdm450-tools/tools/mkdtimg \
+            https://raw.githubusercontent.com/TrashProvider/android_kernel_samsung_sdm450/lineage-21-xxksu-nm/tools/mkdtimg
+          curl -fsSL -o sdm450-tools/tools/ufdt_apply_overlay \
+            https://raw.githubusercontent.com/TrashProvider/android_kernel_samsung_sdm450/lineage-21-xxksu-nm/tools/ufdt_apply_overlay
+          chmod +x sdm450-tools/tools/mkdtimg sdm450-tools/tools/ufdt_apply_overlay
+
+      - name: Restore ccache
+        if: ${{ !inputs.disable_ccache }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-a11-419-clang18-${{ github.run_id }}
+          restore-keys: ccache-a11-419-clang18-
+
+      - name: Setup CCache
+        if: ${{ !inputs.disable_ccache }}
+        run: |
+          CLANG_HASH=$(sha256sum "$(readlink -f "$(which clang)")" | awk '{print $1}')
+          {
+            echo "CCACHE_DIR=$HOME/.cache/ccache"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+            echo "CCACHE_NOHASHDIR=true"
+            echo "CCACHE_COMPILERCHECK=string:$CLANG_HASH"
+            echo "CCACHE_MAXSIZE=1G"
+            echo "CCACHE_COMPRESS=1"
+            echo "USE_CCACHE=1"
+          } >> "$GITHUB_ENV"
+          ccache -z
+
+      - name: Build Kernel + DTB + DTBO
+        env:
+          SUFFIX: ${{ inputs.suffix }}
+          KSU: ${{ inputs.integrate_ksu && '1' || '0' }}
+          NM: ${{ inputs.integrate_nm && '1' || '0' }}
+          CUSTOM_CONFIGS: ${{ inputs.custom_configs }}
+        run: |
+          set -o pipefail
+          if [ "${USE_CCACHE:-0}" = "1" ]; then
+            CC_CMD="ccache clang"
+          else
+            CC_CMD="clang"
+          fi
+          ARGS=(
+            O=out ARCH=arm64 CC="$CC_CMD" LD=ld.lld
+            AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip
+            CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+            CLANG_TRIPLE=aarch64-linux-gnu- DTC_EXT=/usr/bin/dtc
+            DTC_OVERLAY_TEST_EXT="$PWD/sdm450-tools/tools/ufdt_apply_overlay"
+            KCFLAGS="-Wno-error" LOCALVERSION="${SUFFIX:+-${SUFFIX#-}}"
+            KBUILD_BUILD_USER="nleloc" KBUILD_BUILD_HOST="githubshit"
+          )
+          make "${ARGS[@]}" vendor/msm8953-perf_defconfig vendor/a11q.config
+          if [ "$KSU" = "1" ]; then
+            ./scripts/config --file out/.config --enable CONFIG_KSU
+          fi
+          if [ "$NM" = "1" ]; then
+            ./scripts/config --file out/.config --enable CONFIG_NOMOUNT
+          fi
+
+          if [ -n "${CUSTOM_CONFIGS:-}" ]; then
+            for cfg in $CUSTOM_CONFIGS; do
+              key="${cfg%%=*}"
+              val="${cfg#*=}"
+              case "$val" in
+                y) ./scripts/config --file out/.config --enable "$key" ;;
+                m) ./scripts/config --file out/.config --module "$key" ;;
+                n) ./scripts/config --file out/.config --disable "$key" ;;
+                ''|*[!0-9]*)
+                    if [[ "$val" =~ ^0x[0-9a-fA-F]+$ ]]; then
+                        ./scripts/config --file out/.config --set-val "$key" "$val"
+                    else
+                        ./scripts/config --file out/.config --set-str "$key" "$val"
+                    fi
+                    ;;
+                *) ./scripts/config --file out/.config --set-val "$key" "$val" ;;
+              esac
+            done
+          fi
+
+          make "${ARGS[@]}" olddefconfig
+
+          if [ "$KSU" = "1" ]; then grep -q '^CONFIG_KSU=y' out/.config || { echo "KSU not enabled!"; exit 1; }; fi
+          if [ "$NM" = "1" ]; then grep -q '^CONFIG_NOMOUNT=y' out/.config || { echo "NoMount not enabled!"; exit 1; }; fi
+
+          make "${ARGS[@]}" -j$(nproc) Image.gz dtbs 2>&1 | tee build.log
+
+      - name: CCache stats
+        if: ${{ always() && !inputs.disable_ccache }}
+        run: ccache -s
+
+      - name: Upload Build Log
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build.log
+          path: build.log
+          compression-level: 9
+          if-no-files-found: ignore
+
+      - name: Pack dtbo.img & AnyKernel3
+        run: |
+          mkdir -p done
+          cp out/arch/arm64/boot/Image.gz done/Image.gz
+          cp out/arch/arm64/boot/dts/vendor/qcom/sdm450-pmi632-a11q.dtb done/dtb
+          DTBO="out/arch/arm64/boot/dts/vendor/qcom/samsung-sdm450-qrd-r09-overlay.dtbo"
+          ./sdm450-tools/tools/mkdtimg create done/dtbo.img --page_size=2048 \
+            "$DTBO" "$DTBO" "$DTBO" "$DTBO" "$DTBO" \
+            "$DTBO" "$DTBO" "$DTBO" "$DTBO" "$DTBO"
+
+          git clone --depth=1 https://github.com/nleloc/AnyKernel3.git ak3
+          rm -rf ak3/.git
+
+          cp done/Image.gz ak3/Image.gz
+          cp done/dtb ak3/dtb
+          cp done/dtbo.img ak3/dtbo
+
+          sed -i 's/kernel.string=.*/kernel.string=Scamsung A11 (a11q) Linux 4.19/' ak3/anykernel.sh
+          sed -i 's/    flash_boot/    flash_boot\n    flash_dtbo/' ak3/anykernel.sh
+
+      - name: Upload raw kernel files (Image, Image.gz, dtb)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Raw-Kernel-Files
+          if-no-files-found: error
+          path: |
+            done/Image.gz
+            done/dtb
+            done/dtbo.img
+
+      - name: Upload AnyKernel3
+        uses: actions/upload-artifact@v4
+        with:
+          name: AK3-A115F-4.19-kernel
+          if-no-files-found: error
+          path: ./ak3
