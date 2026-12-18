@@ -1,0 +1,10 @@
+#
+# Focaltech Touchscreen driver configuration
+#
+
+config TOUCHSCREEN_FTS_1871
+    bool "Focaltech Touchscreen (Samsung A11 / HS70)"
+    default n
+    help
+      Say Y here if you have Focaltech FT8165/FT8006P touch panel (HS70/A11).
+      If unsure, say N.
