@@ -39,6 +39,8 @@
 
 #if IS_ENABLED(CONFIG_MACH_XIAOMI_MIDO)
 #define EXT_PA_MODE  5
+#else
+#define EXT_PA_MODE  0
 #endif
 
 enum {
