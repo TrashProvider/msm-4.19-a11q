@@ -780,6 +780,12 @@ struct mdss_panel_hdr_properties {
 	u32 blackness_level;
 };
 
+enum bklt_dcs_ctrl_mode {
+	CTRL_MODE_0X0FFF = 0,
+	CTRL_MODE_0XFF0F = 1,
+	CTRL_MODE_UNKNOWN = 2,
+};
+
 struct mdss_panel_info {
 	u32 xres;
 	u32 yres;
@@ -803,6 +809,9 @@ struct mdss_panel_info {
 	u32 rst_seq[MDSS_DSI_RST_SEQ_LEN];
 	u32 rst_seq_len;
 	u32 vic; /* video identification code */
+	u32 bklt_dcs_ctrl_mode;
+	u32 reset_delay_vsp_ms;
+	bool reset_keephigh;
 	u32 deep_color;
 	struct mdss_rect roi;
 	struct mdss_dsi_dual_pu_roi dual_roi;
