@@ -261,4 +261,11 @@ config IPA3_REGDUMP_NUM_EXTRA_ENDP_REGS
 	  If the platform has extra endpoint registers for remaining
 	  pipes, please express how many here.
 
+config HPUE_DETECT
+	bool "TI TPS61280 DC-DC boost converter (HS70/A11)"
+	depends on I2C
+	default n
+	help
+	  Enable TI TPS61280 boost converter driver used on Samsung A11 (HS70).
+
 endmenu
