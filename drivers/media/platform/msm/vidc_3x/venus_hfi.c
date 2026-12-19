@@ -3872,14 +3872,15 @@ static int __early_init_resources(struct venus_hfi_device *device,
 
 	rc = __init_regulators(device);
 	if (rc) {
-		dprintk(VIDC_ERR, "Failed to get all regulators\n");
-		return -ENODEV;
+		dprintk(VIDC_ERR, "Failed to get all regulators: %d\n", rc);
+		return rc == -EPROBE_DEFER ? rc : -ENODEV;
 	}
 
 	rc = __init_clocks(device);
 	if (rc) {
-		dprintk(VIDC_ERR, "Failed to init clocks\n");
-		rc = -ENODEV;
+		dprintk(VIDC_ERR, "Failed to init clocks: %d\n", rc);
+		if (rc != -EPROBE_DEFER)
+			rc = -ENODEV;
 		goto err_init_clocks;
 	}
 
@@ -4156,6 +4157,7 @@ static int __venus_early_power_on(struct venus_hfi_device *device)
 fail_enable_clks:
 	__disable_regulators(device);
 fail_enable_gdsc:
+	device->power_enabled = false;
 	return rc;
 }
 
@@ -4590,7 +4592,12 @@ static int venus_hfi_core_early_init(void *device)
 
 	mutex_lock(&dev->lock);
 	rc = __early_init_resources(dev, dev->res);
+	if (rc)
+		goto err_early_init;
 	rc = __venus_early_power_on(device);
+	if (rc)
+		__early_deinit_resources(dev);
+err_early_init:
 	mutex_unlock(&dev->lock);
 	return rc;
 }
