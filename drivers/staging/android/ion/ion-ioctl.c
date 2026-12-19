@@ -67,25 +67,15 @@ long ion_legacy_cache_ioctl(unsigned int cmd, ion_user_handle_t handle,
 			    int fd, unsigned int offset, unsigned int length)
 {
 	struct dma_buf *dmabuf;
-	enum dma_data_direction direction;
-	int buffer_fd = fd >= 0 ? fd : handle;
-	int ret;
+	int ret = 0;
 
-	switch (cmd) {
-	case ION_IOC_CLEAN_CACHES:
-		direction = DMA_TO_DEVICE;
-		break;
-	case ION_IOC_INV_CACHES:
-		direction = DMA_FROM_DEVICE;
-		break;
-	case ION_IOC_CLEAN_INV_CACHES:
-		direction = DMA_BIDIRECTIONAL;
-		break;
-	default:
-		return -ENOTTY;
+	if (handle > 0) {
+		dmabuf = dma_buf_get(handle);
+		if (IS_ERR(dmabuf) && fd >= 0)
+			dmabuf = dma_buf_get(fd);
+	} else {
+		dmabuf = dma_buf_get(fd);
 	}
-
-	dmabuf = dma_buf_get(buffer_fd);
 	if (IS_ERR(dmabuf))
 		return PTR_ERR(dmabuf);
 
@@ -94,11 +84,31 @@ long ion_legacy_cache_ioctl(unsigned int cmd, ion_user_handle_t handle,
 		goto out;
 	}
 
-	ret = dma_buf_begin_cpu_access_partial(dmabuf, direction, offset,
-					       length);
-	if (!ret)
-		ret = dma_buf_end_cpu_access_partial(dmabuf, direction, offset,
-						     length);
+	if (length == 0)
+		length = dmabuf->size - offset;
+
+	switch (cmd) {
+	case ION_IOC_CLEAN_CACHES:
+		ret = dma_buf_end_cpu_access_partial(dmabuf, DMA_TO_DEVICE,
+						     offset, length);
+		break;
+	case ION_IOC_INV_CACHES:
+		ret = dma_buf_begin_cpu_access_partial(dmabuf, DMA_FROM_DEVICE,
+						       offset, length);
+		break;
+	case ION_IOC_CLEAN_INV_CACHES:
+		ret = dma_buf_end_cpu_access_partial(dmabuf, DMA_TO_DEVICE,
+						     offset, length);
+		if (!ret)
+			ret = dma_buf_begin_cpu_access_partial(dmabuf,
+							       DMA_FROM_DEVICE,
+							       offset, length);
+		break;
+	default:
+		ret = -ENOTTY;
+		break;
+	}
+
 out:
 	dma_buf_put(dmabuf);
 	return ret;

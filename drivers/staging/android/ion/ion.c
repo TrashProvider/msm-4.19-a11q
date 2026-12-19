@@ -571,30 +571,30 @@ static int ion_sgl_sync_range(struct device *dev, struct scatterlist *sgl,
 {
 	int i;
 	struct scatterlist *sg;
+	struct scatterlist *dma_sg = sgl;
 	unsigned int len = 0;
-	dma_addr_t sg_dma_addr;
+	unsigned int seg_rem = 0;
+	dma_addr_t sg_dma_addr = 0;
 
-	for_each_sg(sgl, sg, nents, i) {
-		if (sg_dma_len(sg) == 0)
-			break;
-
-		if (i > 0) {
-			pr_warn_ratelimited("Partial cmo only supported with 1 segment\n"
-				"is dma_set_max_seg_size being set on dev:%s\n",
-				dev_name(dev));
-			return -EINVAL;
-		}
-	}
+	if (length == 0)
+		return 0;
 
 	for_each_sg(sgl, sg, nents, i) {
 		unsigned int sg_offset, sg_left, size = 0;
 
-		if (i == 0)
-			sg_dma_addr = sg_dma_address(sg);
+		if (seg_rem == 0) {
+			if (!dma_sg || sg_dma_len(dma_sg) == 0)
+				break;
+			sg_dma_addr = sg_dma_address(dma_sg);
+			seg_rem = sg_dma_len(dma_sg);
+			dma_sg = sg_next(dma_sg);
+		}
 
 		len += sg->length;
 		if (len <= offset) {
 			sg_dma_addr += sg->length;
+			seg_rem = (seg_rem > sg->length) ?
+				(seg_rem - sg->length) : 0;
 			continue;
 		}
 
@@ -612,6 +612,8 @@ static int ion_sgl_sync_range(struct device *dev, struct scatterlist *sgl,
 		offset += size;
 		length -= size;
 		sg_dma_addr += sg->length;
+		seg_rem = (seg_rem > sg->length) ?
+			(seg_rem - sg->length) : 0;
 
 		if (length == 0)
 			break;
