@@ -65,6 +65,13 @@ int msm_camera_fill_vreg_params(struct camera_vreg_t *cam_vreg,
 						cam_vreg[j].max_voltage =
 						power_setting[i].config_val;
 					}
+					if ((power_setting[i].config_val == 1200000) ||
+					    (power_setting[i].config_val == 1100000) ||
+					    (power_setting[i].config_val == 1050000)) {
+						cam_vreg[j].min_voltage =
+						cam_vreg[j].max_voltage =
+						power_setting[i].config_val;
+					}
 					break;
 				}
 			}

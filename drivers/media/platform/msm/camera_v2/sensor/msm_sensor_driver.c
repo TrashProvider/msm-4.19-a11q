@@ -104,7 +104,7 @@ static int32_t msm_sensor_driver_create_i2c_v4l_subdev
 	v4l2_set_subdevdata(&s_ctrl->msm_sd.sd, client);
 	s_ctrl->msm_sd.sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
 	media_entity_pads_init(&s_ctrl->msm_sd.sd.entity, 0, NULL);
-	s_ctrl->msm_sd.sd.entity.group_id = MSM_CAMERA_SUBDEV_SENSOR;
+	s_ctrl->msm_sd.sd.entity.function = MSM_CAMERA_SUBDEV_SENSOR;
 	s_ctrl->msm_sd.sd.entity.name =	s_ctrl->msm_sd.sd.name;
 	s_ctrl->sensordata->sensor_info->session_id = session_id;
 	s_ctrl->msm_sd.close_seq = MSM_SD_CLOSE_2ND_CATEGORY | 0x3;
@@ -148,7 +148,7 @@ static int32_t msm_sensor_driver_create_v4l_subdev
 	v4l2_set_subdevdata(&s_ctrl->msm_sd.sd, s_ctrl->pdev);
 	s_ctrl->msm_sd.sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
 	media_entity_pads_init(&s_ctrl->msm_sd.sd.entity, 0, NULL);
-	s_ctrl->msm_sd.sd.entity.group_id = MSM_CAMERA_SUBDEV_SENSOR;
+	s_ctrl->msm_sd.sd.entity.function = MSM_CAMERA_SUBDEV_SENSOR;
 	s_ctrl->msm_sd.sd.entity.name = s_ctrl->msm_sd.sd.name;
 	s_ctrl->msm_sd.close_seq = MSM_SD_CLOSE_2ND_CATEGORY | 0x3;
 	rc = msm_sd_register(&s_ctrl->msm_sd);
@@ -755,6 +755,8 @@ int32_t msm_sensor_driver_probe(void *setting,
 	struct msm_camera_cci_client        *cci_client = NULL;
 	struct msm_camera_sensor_slave_info *slave_info = NULL;
 	struct msm_camera_slave_info        *camera_info = NULL;
+	struct msm_sensor_id_info_t         *id_info = NULL;
+	struct msm_camera_i2c_reg_array     *reg_setting = NULL;
 
 	unsigned long                        mount_pos = 0;
 	uint32_t                             is_yuv;
@@ -806,13 +808,54 @@ int32_t msm_sensor_driver_probe(void *setting,
 		slave_info->camera_id = slave_info32->camera_id;
 
 		slave_info->i2c_freq_mode = slave_info32->i2c_freq_mode;
-		slave_info->sensor_id_info = slave_info32->sensor_id_info;
+		slave_info->sensor_id_info.sensor_id_reg_addr =
+			slave_info32->sensor_id_info.sensor_id_reg_addr;
+		slave_info->sensor_id_info.sensor_id_mask =
+			slave_info32->sensor_id_info.sensor_id_mask;
+		slave_info->sensor_id_info.sensor_id =
+			slave_info32->sensor_id_info.sensor_id;
+
+		slave_info->sensor_id_info.setting.addr_type =
+			slave_info32->sensor_id_info.setting.addr_type;
+		slave_info->sensor_id_info.setting.data_type =
+			slave_info32->sensor_id_info.setting.data_type;
+		slave_info->sensor_id_info.setting.delay =
+			slave_info32->sensor_id_info.setting.delay;
+		slave_info->sensor_id_info.setting.size =
+			slave_info32->sensor_id_info.setting.size;
+
+		if (!slave_info->sensor_id_info.setting.size ||
+		    slave_info->sensor_id_info.setting.size > I2C_REG_DATA_MAX) {
+			slave_info->sensor_id_info.setting.reg_setting = NULL;
+		} else {
+			id_info = &(slave_info->sensor_id_info);
+			reg_setting = kzalloc(id_info->setting.size *
+				sizeof(struct msm_camera_i2c_reg_array),
+				GFP_KERNEL);
+			if (!reg_setting) {
+				rc = -ENOMEM;
+				kfree(slave_info32);
+				goto free_slave_info;
+			}
+			if (copy_from_user(reg_setting,
+				compat_ptr(slave_info32->sensor_id_info.
+					setting.reg_setting),
+				id_info->setting.size *
+				sizeof(struct msm_camera_i2c_reg_array))) {
+				pr_err("%s:%d: sensor id info copy failed\n",
+					__func__, __LINE__);
+				kfree(reg_setting);
+				kfree(slave_info32);
+				rc = -EFAULT;
+				goto free_slave_info;
+			}
+			slave_info->sensor_id_info.setting.reg_setting =
+				reg_setting;
+		}
 
 		slave_info->slave_addr = slave_info32->slave_addr;
 		slave_info->power_setting_array.size =
 			slave_info32->power_setting_array.size;
-		slave_info->power_setting_array.size_down =
-			slave_info32->power_setting_array.size_down;
 		slave_info->power_setting_array.size_down =
 			slave_info32->power_setting_array.size_down;
 
@@ -839,8 +882,39 @@ int32_t msm_sensor_driver_probe(void *setting,
 		if (copy_from_user(slave_info,
 			(void __user *)setting, sizeof(*slave_info))) {
 			pr_err("failed: copy_from_user\n");
+			slave_info->sensor_id_info.setting.reg_setting = NULL;
 			rc = -EFAULT;
 			goto free_slave_info;
+		}
+		if (!slave_info->sensor_id_info.setting.size ||
+		    slave_info->sensor_id_info.setting.size > I2C_REG_DATA_MAX) {
+			slave_info->sensor_id_info.setting.reg_setting = NULL;
+		} else {
+			id_info = &(slave_info->sensor_id_info);
+			reg_setting = kzalloc(id_info->setting.size *
+				sizeof(struct msm_camera_i2c_reg_array),
+				GFP_KERNEL);
+			if (!reg_setting) {
+				rc = -ENOMEM;
+				slave_info->sensor_id_info.setting.reg_setting =
+					NULL;
+				goto free_slave_info;
+			}
+			if (copy_from_user(reg_setting,
+				(void __user *)slave_info->sensor_id_info.
+					setting.reg_setting,
+				id_info->setting.size *
+				sizeof(struct msm_camera_i2c_reg_array))) {
+				pr_err("%s:%d: sensor id info copy failed\n",
+					__func__, __LINE__);
+				kfree(reg_setting);
+				slave_info->sensor_id_info.setting.reg_setting =
+					NULL;
+				rc = -EFAULT;
+				goto free_slave_info;
+			}
+			slave_info->sensor_id_info.setting.reg_setting =
+				reg_setting;
 		}
 	}
 
@@ -956,6 +1030,7 @@ int32_t msm_sensor_driver_probe(void *setting,
 		slave_info->sensor_id_info.sensor_id_reg_addr;
 	camera_info->sensor_id = slave_info->sensor_id_info.sensor_id;
 	camera_info->sensor_id_mask = slave_info->sensor_id_info.sensor_id_mask;
+	camera_info->setting = &(slave_info->sensor_id_info.setting);
 
 	/* Fill CCI master, slave address and CCI default params */
 	if (!s_ctrl->sensor_i2c_client) {
@@ -1116,6 +1191,7 @@ camera_power_down:
 free_camera_info:
 	kfree(camera_info);
 free_slave_info:
+	kfree(slave_info->sensor_id_info.setting.reg_setting);
 	kfree(slave_info);
 	return rc;
 }

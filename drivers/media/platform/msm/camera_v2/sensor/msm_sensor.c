@@ -18,6 +18,9 @@
 #include "msm_camera_i2c_mux.h"
 #include <linux/regulator/rpm-smd-regulator.h>
 #include <linux/regulator/consumer.h>
+#include <linux/gpio.h>
+
+#define SENSOR_SUB_GPIO_ID_HS70 1
 
 #undef CDBG
 #define CDBG(fmt, args...) pr_debug(fmt, ##args)
@@ -138,6 +141,23 @@ int msm_sensor_power_down(struct msm_sensor_ctrl_t *s_ctrl)
 		return -EINVAL;
 	}
 
+	if (s_ctrl->sensordata->sensor_name &&
+	    ((strcmp(s_ctrl->sensordata->sensor_name, "gc02m1") == 0) ||
+	     (strcmp(s_ctrl->sensordata->sensor_name, "gc02m1_hs70_xl") == 0) ||
+	     (strcmp(s_ctrl->sensordata->sensor_name, "gc02m1_hs70_jk") == 0) ||
+	     (strcmp(s_ctrl->sensordata->sensor_name, "gc02m1_hs70_mcn") == 0))) {
+		sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client,
+			0xf9, 0x82, MSM_CAMERA_I2C_BYTE_DATA);
+		sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client,
+			0xf7, 0x01, MSM_CAMERA_I2C_BYTE_DATA);
+		sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client,
+			0xfc, 0x8e, MSM_CAMERA_I2C_BYTE_DATA);
+		sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client,
+			0xf7, 0x00, MSM_CAMERA_I2C_BYTE_DATA);
+		sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client,
+			0xf9, 0x83, MSM_CAMERA_I2C_BYTE_DATA);
+	}
+
 	/* Power down secure session if it exist*/
 	if (s_ctrl->is_secure)
 		msm_camera_tz_i2c_power_down(sensor_i2c_client);
@@ -248,6 +268,17 @@ int msm_sensor_match_id(struct msm_sensor_ctrl_t *s_ctrl)
 	struct msm_camera_i2c_client *sensor_i2c_client;
 	struct msm_camera_slave_info *slave_info;
 	const char *sensor_name;
+	uint16_t gc5035_module_flag = 0;
+	uint16_t gc5035_module_id = 0;
+	uint16_t gc5035_supply_id = 0;
+	uint16_t gc8034_supply_id = 0;
+	uint16_t hi1336_supply_id = 0;
+	uint16_t s5k3l6_supply_id = 0;
+	uint16_t s5k4h7_supply_id = 0;
+	uint16_t msm_2m_id_hs70 = 0;
+	uint16_t backup_i2c_addr;
+	enum msm_camera_i2c_reg_addr_type backup_addr_type;
+	int backup_rc = 0;
 
 	if (!s_ctrl) {
 		pr_err("%s:%d failed: %pK\n",
@@ -265,6 +296,13 @@ int msm_sensor_match_id(struct msm_sensor_ctrl_t *s_ctrl)
 		return -EINVAL;
 	}
 
+	if (slave_info->setting && slave_info->setting->size > 0) {
+		rc = sensor_i2c_client->i2c_func_tbl->i2c_write_table(
+			sensor_i2c_client, slave_info->setting);
+		if (rc < 0)
+			pr_err("Write array failed prior to probe\n");
+	}
+
 	rc = sensor_i2c_client->i2c_func_tbl->i2c_read(
 		sensor_i2c_client, slave_info->sensor_id_reg_addr,
 		&chipid, MSM_CAMERA_I2C_WORD_DATA);
@@ -280,6 +318,232 @@ int msm_sensor_match_id(struct msm_sensor_ctrl_t *s_ctrl)
 				__func__, chipid, slave_info->sensor_id);
 		return -ENODEV;
 	}
+
+	if (strcmp(sensor_name, "gc5035_hs70_ts") == 0 ||
+	    strcmp(sensor_name, "gc5035_hs70_ly") == 0 ||
+	    strcmp(sensor_name, "gc5035_hs70_jk") == 0 ||
+	    strcmp(sensor_name, "gc5035_hs70_par") == 0 ||
+	    strcmp(sensor_name, "gc5035_hs70_mcn") == 0 ||
+	    strcmp(sensor_name, "gc5035_hs70_cxt") == 0) {
+		if (strcmp(sensor_name, "gc5035_hs70_ts") == 0) {
+			backup_i2c_addr = sensor_i2c_client->cci_client->sid;
+			backup_addr_type = sensor_i2c_client->addr_type;
+			sensor_i2c_client->addr_type = 2;
+			sensor_i2c_client->cci_client->sid = 0x52;
+			backup_rc = sensor_i2c_client->i2c_func_tbl->i2c_read(
+				sensor_i2c_client, 0x0001, &gc5035_supply_id,
+				MSM_CAMERA_I2C_BYTE_DATA);
+			if (backup_rc >= 0) {
+				sensor_i2c_client->i2c_func_tbl->i2c_read(
+					sensor_i2c_client, 0x0002,
+					&gc5035_module_id,
+					MSM_CAMERA_I2C_BYTE_DATA);
+				sensor_i2c_client->cci_client->sid =
+					backup_i2c_addr;
+				sensor_i2c_client->addr_type = backup_addr_type;
+				if (gc5035_supply_id != 0x56)
+					return -ENODEV;
+			} else {
+				sensor_i2c_client->cci_client->sid =
+					backup_i2c_addr;
+				sensor_i2c_client->addr_type = backup_addr_type;
+				return -ENODEV;
+			}
+		} else if (strcmp(sensor_name, "gc5035_hs70_par") == 0 ||
+			   strcmp(sensor_name, "gc5035_hs70_mcn") == 0) {
+			backup_i2c_addr = sensor_i2c_client->cci_client->sid;
+			backup_addr_type = sensor_i2c_client->addr_type;
+			sensor_i2c_client->addr_type = 2;
+			sensor_i2c_client->cci_client->sid = 0xA6 >> 1;
+			backup_rc = sensor_i2c_client->i2c_func_tbl->i2c_read(
+				sensor_i2c_client, 0x0730, &gc5035_supply_id,
+				MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->cci_client->sid = backup_i2c_addr;
+			sensor_i2c_client->addr_type = backup_addr_type;
+			if (backup_rc < 0)
+				return -ENODEV;
+			if (strcmp(sensor_name, "gc5035_hs70_par") == 0 &&
+			    gc5035_supply_id != 0x5A)
+				return -ENODEV;
+			if (strcmp(sensor_name, "gc5035_hs70_mcn") == 0 &&
+			    gc5035_supply_id != 0x31)
+				return -ENODEV;
+		} else {
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0xfc, 0x01, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0xf4, 0x40, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0xf5, 0xe9, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0xf6, 0x14, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0xf8, 0x49, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0xf9, 0x82, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0xfa, 0x10, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0xfc, 0x81, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0xfe, 0x00, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0x36, 0x01, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0xd3, 0x87, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0x36, 0x00, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0xf7, 0x01, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0xfc, 0x8f, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0xfc, 0x8f, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0xfc, 0x8e, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0xfe, 0x02, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0x55, 0x80, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0x65, 0x7e, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0x66, 0x03, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0x67, 0xc0, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0x68, 0x11, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0xf3, 0x00, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0xe0, 0x1f, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0x67, 0xf0, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_write(sensor_i2c_client, 0xf3, 0x10, MSM_CAMERA_I2C_BYTE_DATA);
+			sensor_i2c_client->i2c_func_tbl->i2c_read(sensor_i2c_client, 0xd3, &gc5035_module_flag, MSM_CAMERA_I2C_BYTE_DATA);
+			if ((gc5035_module_flag & 0xc) == 0x4) {
+				sensor_i2c_client->i2c_func_tbl->i2c_read(sensor_i2c_client, 0xd4, &gc5035_supply_id, MSM_CAMERA_I2C_BYTE_DATA);
+				sensor_i2c_client->i2c_func_tbl->i2c_read(sensor_i2c_client, 0xd5, &gc5035_module_id, MSM_CAMERA_I2C_BYTE_DATA);
+			} else if ((gc5035_module_flag & 0x3) == 0x1) {
+				sensor_i2c_client->i2c_func_tbl->i2c_read(sensor_i2c_client, 0xda, &gc5035_supply_id, MSM_CAMERA_I2C_BYTE_DATA);
+				sensor_i2c_client->i2c_func_tbl->i2c_read(sensor_i2c_client, 0xdb, &gc5035_module_id, MSM_CAMERA_I2C_BYTE_DATA);
+			}
+			if (strcmp(sensor_name, "gc5035_hs70_cxt") == 0 &&
+			    gc5035_supply_id != 0x54)
+				return -ENODEV;
+			if (strcmp(sensor_name, "gc5035_hs70_ly") == 0 &&
+			    gc5035_supply_id != 0x57)
+				return -ENODEV;
+		}
+	}
+
+	if (strcmp(sensor_name, "s5k4h7_hs70_txd") == 0 ||
+	    strcmp(sensor_name, "s5k4h7_hs70_par") == 0 ||
+	    strcmp(sensor_name, "s5k4h7_hs70_sy") == 0) {
+		backup_addr_type = sensor_i2c_client->addr_type;
+		sensor_i2c_client->addr_type = MSM_CAMERA_I2C_WORD_ADDR;
+		sensor_i2c_client->cci_client->sid = 0xA0 >> 1;
+		sensor_i2c_client->i2c_func_tbl->i2c_read(sensor_i2c_client,
+			0x0730, &s5k4h7_supply_id, MSM_CAMERA_I2C_BYTE_DATA);
+		sensor_i2c_client->cci_client->sid =
+			slave_info->sensor_slave_addr >> 1;
+		sensor_i2c_client->addr_type = backup_addr_type;
+		if (strcmp(sensor_name, "s5k4h7_hs70_txd") == 0 &&
+		    (s5k4h7_supply_id == 0x5A || s5k4h7_supply_id == 0x32))
+			return -ENODEV;
+		if (strcmp(sensor_name, "s5k4h7_hs70_par") == 0 &&
+		    s5k4h7_supply_id != 0x5A)
+			return -ENODEV;
+		if (strcmp(sensor_name, "s5k4h7_hs70_sy") == 0 &&
+		    s5k4h7_supply_id != 0x32)
+			return -ENODEV;
+	}
+
+	if (strcmp(sensor_name, "s5k3l6_hs70_jk") == 0 ||
+	    strcmp(sensor_name, "s5k3l6_hs70_xl") == 0 ||
+	    strcmp(sensor_name, "s5k3l6_hs70_cam") == 0 ||
+	    strcmp(sensor_name, "s5k3l6_hs70_qt") == 0) {
+		backup_addr_type = sensor_i2c_client->addr_type;
+		sensor_i2c_client->addr_type = MSM_CAMERA_I2C_WORD_ADDR;
+		sensor_i2c_client->cci_client->sid =
+			(strcmp(sensor_name, "s5k3l6_hs70_qt") == 0) ?
+			(0xA2 >> 1) : (0xA0 >> 1);
+		sensor_i2c_client->i2c_func_tbl->i2c_read(sensor_i2c_client,
+			0x0001, &s5k3l6_supply_id, MSM_CAMERA_I2C_BYTE_DATA);
+		sensor_i2c_client->cci_client->sid =
+			slave_info->sensor_slave_addr >> 1;
+		sensor_i2c_client->addr_type = backup_addr_type;
+		if (strcmp(sensor_name, "s5k3l6_hs70_jk") == 0 &&
+		    s5k3l6_supply_id != 0x08)
+			return -ENODEV;
+		if (strcmp(sensor_name, "s5k3l6_hs70_xl") == 0 &&
+		    s5k3l6_supply_id != 0x02)
+			return -ENODEV;
+		if (strcmp(sensor_name, "s5k3l6_hs70_cam") == 0 &&
+		    s5k3l6_supply_id != 0x5B)
+			return -ENODEV;
+		if (strcmp(sensor_name, "s5k3l6_hs70_qt") == 0 &&
+		    s5k3l6_supply_id != 0x06)
+			return -ENODEV;
+	}
+
+	if (strcmp(sensor_name, "gc8034_hs70_ly") == 0 ||
+	    strcmp(sensor_name, "gc8034_hs70_jk") == 0) {
+		backup_addr_type = sensor_i2c_client->addr_type;
+		sensor_i2c_client->addr_type = MSM_CAMERA_I2C_WORD_ADDR;
+		sensor_i2c_client->cci_client->sid = 0xA0 >> 1;
+		sensor_i2c_client->i2c_func_tbl->i2c_read(sensor_i2c_client,
+			0x0001, &gc8034_supply_id, MSM_CAMERA_I2C_BYTE_DATA);
+		sensor_i2c_client->cci_client->sid =
+			slave_info->sensor_slave_addr >> 1;
+		sensor_i2c_client->addr_type = backup_addr_type;
+		if (strcmp(sensor_name, "gc8034_hs70_ly") == 0 &&
+		    gc8034_supply_id != 0x57)
+			return -ENODEV;
+		if (strcmp(sensor_name, "gc8034_hs70_jk") == 0 &&
+		    gc8034_supply_id != 0x08)
+			return -ENODEV;
+	}
+
+	if (strcmp(sensor_name, "hi1336_hs70_hlt") == 0 ||
+	    strcmp(sensor_name, "hi1336_hs70_ts") == 0 ||
+	    strcmp(sensor_name, "hi1336_hs70_xl") == 0) {
+		backup_addr_type = sensor_i2c_client->addr_type;
+		sensor_i2c_client->addr_type = MSM_CAMERA_I2C_WORD_ADDR;
+		sensor_i2c_client->cci_client->sid = 0xA0 >> 1;
+		sensor_i2c_client->i2c_func_tbl->i2c_read(sensor_i2c_client,
+			0x0001, &hi1336_supply_id, MSM_CAMERA_I2C_BYTE_DATA);
+		sensor_i2c_client->cci_client->sid =
+			slave_info->sensor_slave_addr >> 1;
+		sensor_i2c_client->addr_type = backup_addr_type;
+		if (strcmp(sensor_name, "hi1336_hs70_hlt") == 0 &&
+		    hi1336_supply_id != 0x55)
+			return -ENODEV;
+		if (strcmp(sensor_name, "hi1336_hs70_ts") == 0 &&
+		    hi1336_supply_id != 0x56)
+			return -ENODEV;
+		if (strcmp(sensor_name, "hi1336_hs70_xl") == 0 &&
+		    hi1336_supply_id != 0x02)
+			return -ENODEV;
+	}
+
+	if (strcmp(sensor_name, "gc2375h_hs70_jk") == 0 ||
+	    strcmp(sensor_name, "gc2375h_cxt") == 0) {
+		if (gpio_is_valid(SENSOR_SUB_GPIO_ID_HS70)) {
+			gpio_direction_input(SENSOR_SUB_GPIO_ID_HS70);
+			msm_2m_id_hs70 = gpio_get_value(SENSOR_SUB_GPIO_ID_HS70);
+		}
+		if (strcmp(sensor_name, "gc2375h_cxt") == 0 &&
+		    msm_2m_id_hs70 != 0)
+			return -ENODEV;
+		if (strcmp(sensor_name, "gc2375h_hs70_jk") == 0 &&
+		    msm_2m_id_hs70 != 1)
+			return -ENODEV;
+	}
+
+	if (strcmp(sensor_name, "gc02m1_hs70_xl") == 0 ||
+	    strcmp(sensor_name, "gc02m1_hs70_mcn") == 0) {
+		if (gpio_is_valid(SENSOR_SUB_GPIO_ID_HS70)) {
+			gpio_direction_input(SENSOR_SUB_GPIO_ID_HS70);
+			msm_2m_id_hs70 = gpio_get_value(SENSOR_SUB_GPIO_ID_HS70);
+		}
+		if (strcmp(sensor_name, "gc02m1_hs70_mcn") == 0 &&
+		    msm_2m_id_hs70 != 1)
+			return -ENODEV;
+		if (strcmp(sensor_name, "gc02m1_hs70_xl") == 0 &&
+		    msm_2m_id_hs70 != 0)
+			return -ENODEV;
+	}
+
+	if (strcmp(sensor_name, "gc02m1") == 0 ||
+	    strcmp(sensor_name, "gc02m1_hs70_jk") == 0) {
+		if (gpio_is_valid(SENSOR_SUB_GPIO_ID_HS70)) {
+			gpio_direction_input(SENSOR_SUB_GPIO_ID_HS70);
+			msm_2m_id_hs70 = gpio_get_value(SENSOR_SUB_GPIO_ID_HS70);
+		}
+		if (strcmp(sensor_name, "gc02m1") == 0 &&
+		    msm_2m_id_hs70 != 1)
+			return -ENODEV;
+		if (strcmp(sensor_name, "gc02m1_hs70_jk") == 0 &&
+		    msm_2m_id_hs70 != 0)
+			return -ENODEV;
+	}
+
 	return rc;
 }
 

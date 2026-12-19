@@ -71,6 +71,17 @@
 };
 
 #include "msm8953-qrd-sku3.dtsi"
+
+&cci {
+	/delete-node/ qcom,actuator@0;
+	/delete-node/ qcom,eeprom@0;
+	/delete-node/ qcom,eeprom@2;
+	/delete-node/ qcom,camera@0;
+	/delete-node/ qcom,camera@1;
+	/delete-node/ qcom,camera@2;
+};
+
+#include "samsung-a11q/sdm450-camera-sensor-qrd-zql1871.dtsi"
 #include "samsung-a11q/sdm450-hs70-platform-common.dtsi"
 
 / {
