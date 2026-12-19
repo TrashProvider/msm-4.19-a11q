@@ -650,6 +650,9 @@ static int fscrypt_update_context(union fscrypt_context *ctx,
 {
 	char *boot = "ufs";
 
+	if (IS_ENABLED(CONFIG_ENABLE_LEGACY_PFK))
+		return 0;
+
 	if (!fscrypt_find_storage_type(&boot)) {
 		if (!strcmp(boot, SDHCI) && !strcmp(file_system_type, "f2fs"))
 			ctx->v1.flags |= FSCRYPT_POLICY_FLAG_IV_INO_LBLK_32;

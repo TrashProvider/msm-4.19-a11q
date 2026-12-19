@@ -345,9 +345,15 @@ static int setup_v1_file_key_derived(struct fscrypt_info *ci,
 			goto out;
 
 		memcpy(key_new.bytes, derived_key, ci->ci_mode->keysize);
+		for (i = 0; i < ci->ci_mode->keysize / sizeof(u32); i++)
+			__cpu_to_be32s(&key_new.words[i]);
+
+		err = fscrypt_set_per_file_enc_key(ci, key_new.bytes);
+		memzero_explicit(&key_new, sizeof(key_new));
+		kzfree(derived_key);
+		return err;
 #else
 		memcpy(key_new.bytes, raw_master_key, ci->ci_mode->keysize);
-#endif
 
 		for (i = 0; i < ARRAY_SIZE(key_new.words); i++)
 			__cpu_to_be32s(&key_new.words[i]);
@@ -358,6 +364,7 @@ static int setup_v1_file_key_derived(struct fscrypt_info *ci,
 			kzfree(derived_key);
 
 		return err;
+#endif
 	}
 	/*
 	 * This cannot be a stack buffer because it will be passed to the

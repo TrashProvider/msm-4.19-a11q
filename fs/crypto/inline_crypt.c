@@ -81,6 +81,8 @@ static unsigned int fscrypt_get_dun_bytes(const struct fscrypt_info *ci)
 
 	if (fscrypt_policy_contents_mode(&ci->ci_policy) ==
 	    FSCRYPT_MODE_PRIVATE) {
+		if (IS_ENABLED(CONFIG_ENABLE_LEGACY_PFK))
+			return sizeof(__le64);
 		fscrypt_find_storage_type(&s_type);
 		if (!strcmp(s_type, "sdhci"))
 			return sizeof(__le32);
@@ -114,9 +116,16 @@ int fscrypt_select_encryption_impl(struct fscrypt_info *ci,
 	if (crypto_mode == BLK_ENCRYPTION_MODE_INVALID)
 		return 0;
 
-	/* The filesystem must be mounted with -o inlinecrypt */
-	if (!sb->s_cop->inline_crypt_enabled ||
-	    !sb->s_cop->inline_crypt_enabled(sb))
+	/*
+	 * The filesystem must be mounted with -o inlinecrypt, except for
+	 * legacy 4.9 PFK (FSCRYPT_MODE_PRIVATE) where vendor fstab uses
+	 * fileencryption=ice without the inlinecrypt mount option.
+	 */
+	if ((!sb->s_cop->inline_crypt_enabled ||
+	     !sb->s_cop->inline_crypt_enabled(sb)) &&
+	    !(IS_ENABLED(CONFIG_ENABLE_LEGACY_PFK) &&
+	      fscrypt_policy_contents_mode(&ci->ci_policy) ==
+	      FSCRYPT_MODE_PRIVATE))
 		return 0;
 
 	/*
