@@ -39,6 +39,26 @@
 	};
 };
 
+&other_ext_mem {
+	reg = <0x0 0x84a00000 0x0 0x1e00000>;
+};
+
+&modem_mem {
+	reg = <0x0 0x86c00000 0x0 0x6400000>;
+};
+
+&dump_mem {
+	size = <0x0 0x400000>;
+};
+
+&qcom_seecom {
+	reg = <0x84a00000 0x1900000>;
+};
+
+&wdog {
+	qcom,bark-time = <13000>;
+};
+
 &soc {
 	led_flash0: qcom,camera-flash {
 		cell-index = <0>;
