@@ -1,4 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
+&pmi632_vadc {
+	bat_therm_30k {
+		qcom,lut-index = <2>;
+	};
+};
+
 &mtp_batterydata {
 	qcom,batt-id-range-pct = <15>;
 	#include "Huaqin_QL1871_SCUD_4000mAH_averaged_MasterSlave_PMI632.dtsi"
