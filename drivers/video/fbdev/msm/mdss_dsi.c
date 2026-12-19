@@ -468,6 +468,9 @@ int mdss_dsi_panel_power_off(struct mdss_panel_data *pdata)
     if (mdss_dsi_pinctrl_set_state(ctrl_pdata, false))
         pr_debug("reset disable: pinctrl not enabled\n");
 
+    if (ctrl_pdata->panel_data.panel_info.reset_delay_vsp_ms)
+        mdelay(ctrl_pdata->panel_data.panel_info.reset_delay_vsp_ms);
+
 #if IS_ENABLED(CONFIG_MACH_XIAOMI_MIDO)
     if (xiaomi_msm8953_mach_get() == XIAOMI_MSM8953_MACH_MIDO) {
         if (panel_suspend_reset_flag == 2)
