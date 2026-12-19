@@ -1,0 +1,9 @@
+#
+# Egis fingerprint driver configuration
+#
+
+config EGIS_FINGERPRINT
+	tristate "Egis fingerprint driver support"
+	select SYSFS_ADM
+	help
+	  This supports Egis fingerprint drivers.

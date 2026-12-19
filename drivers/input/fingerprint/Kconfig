@@ -1,0 +1,13 @@
+#
+# Fingerprint driver configuration
+#
+
+config SYSFS_ADM
+	tristate "Fingerprint sysfs adm driver support"
+	help
+	  This supports the /sys/class/fingerprint/fingerprint/adm sysfs node.
+
+source "drivers/input/fingerprint/silead/Kconfig"
+source "drivers/input/fingerprint/cdfinger/Kconfig"
+source "drivers/input/fingerprint/focaltech/Kconfig"
+source "drivers/input/fingerprint/egis/Kconfig"

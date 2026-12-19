@@ -1,0 +1,9 @@
+#
+# FocalTech fingerprint driver configuration
+#
+
+config FOCALTECH_FINGERPRINT
+	tristate "FocalTech fingerprint driver support"
+	select SYSFS_ADM
+	help
+	  This supports FocalTech fingerprint drivers.

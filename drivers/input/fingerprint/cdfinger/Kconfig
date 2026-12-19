@@ -1,0 +1,8 @@
+#
+# cdfinger fingerprint driver configuration
+#
+
+config CDFINGER_FP
+	tristate "cdfinger fingerprint driver support"
+	help
+	  This supports Cdfinger platform fingerprint drivers (/dev/fpsdev0).
