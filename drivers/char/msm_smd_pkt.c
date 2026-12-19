@@ -260,6 +260,25 @@ static int smd_pkt_tiocmset(struct smd_pkt_dev *smd_pkt_devp, unsigned int cmd,
 	return ret;
 }
 
+static void smd_pkt_flush_rx(struct smd_pkt_dev *smd_pkt_devp)
+{
+	unsigned long flags;
+	struct sk_buff *rskb;
+	struct sk_buff_head drop_q;
+
+	skb_queue_head_init(&drop_q);
+	spin_lock_irqsave(&smd_pkt_devp->queue_lock, flags);
+	rskb = smd_pkt_devp->rskb;
+	smd_pkt_devp->rskb = NULL;
+	smd_pkt_devp->rdata = NULL;
+	smd_pkt_devp->rdata_len = 0;
+	skb_queue_splice_init(&smd_pkt_devp->queue, &drop_q);
+	spin_unlock_irqrestore(&smd_pkt_devp->queue_lock, flags);
+
+	kfree_skb(rskb);
+	skb_queue_purge(&drop_q);
+}
+
 /**
  * smd_pkt_ioctl() - ioctl() syscall for the smd_pkt device
  * file:        Pointer to the file structure.
@@ -329,6 +348,31 @@ static long smd_pkt_ioctl(struct file *file, unsigned int cmd,
 		break;
 	case SMD_PKT_IOCTL_QUEUE_RX_INTENT:
 		/* Return success to not break userspace client logic */
+		ret = 0;
+		break;
+	case TCFLSH:
+		if (arg == TCIFLUSH || arg == TCIOFLUSH)
+			smd_pkt_flush_rx(smd_pkt_devp);
+		ret = 0;
+		break;
+	case TCGETS: {
+		struct termios t;
+
+		memset(&t, 0, sizeof(t));
+		t.c_cflag = CS8 | CREAD | CLOCAL;
+		ret = copy_to_user((void __user *)arg, &t, sizeof(t)) ?
+			-EFAULT : 0;
+		break;
+	}
+	case TCSETS:
+	case TCSETSW:
+	case TCSETSF:
+		if (cmd == TCSETSF)
+			smd_pkt_flush_rx(smd_pkt_devp);
+		ret = 0;
+		break;
+	case TCSBRK:
+	case TCXONC:
 		ret = 0;
 		break;
 	default:
