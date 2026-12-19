@@ -983,6 +983,7 @@ static int adreno_of_parse_pwrlevels(struct adreno_device *adreno_dev,
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
 	struct device_node *child;
+	bool has_opp_table = false;
 	int ret;
 
 	/* ADD the GPU OPP table if we define it */
@@ -994,6 +995,7 @@ static int adreno_of_parse_pwrlevels(struct adreno_device *adreno_dev,
 				"Unable to set the GPU OPP table: %d\n", ret);
 			return ret;
 		}
+		has_opp_table = true;
 	}
 
 	pwr->num_pwrlevels = 0;
@@ -1040,6 +1042,23 @@ static int adreno_of_parse_pwrlevels(struct adreno_device *adreno_dev,
 		level->bus_max = level->bus_freq;
 		kgsl_of_property_read_ddrtype(child,
 			"qcom,bus-max", &level->bus_max);
+	}
+
+	if (!has_opp_table && pwr->num_pwrlevels > 0) {
+		unsigned int i;
+		unsigned int count = pwr->num_pwrlevels > 1 ?
+			pwr->num_pwrlevels - 1 : pwr->num_pwrlevels;
+
+		for (i = 0; i < count; i++) {
+			ret = dev_pm_opp_add(&device->pdev->dev,
+					     pwr->pwrlevels[i].gpu_freq, 0);
+			if (ret) {
+				dev_err(device->dev,
+					"Unable to add GPU OPP %u: %d\n",
+					pwr->pwrlevels[i].gpu_freq, ret);
+				return ret;
+			}
+		}
 	}
 
 	return 0;
