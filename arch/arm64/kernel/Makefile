@@ -64,6 +64,18 @@ arm64-obj-$(CONFIG_ARM_SDE_INTERFACE)	+= sdei.o
 arm64-obj-$(CONFIG_ARM64_SSBD)		+= ssbd.o
 arm64-obj-$(CONFIG_SHADOW_CALL_STACK)	+= scs.o
 
+ifeq ($(CONFIG_ARM64_EMBEDDED_DTB_A11Q),y)
+arm64-obj-y				+= embedded_dtb.o \
+					   sdm450-pmi632-a11q-merged.dtb.o
+targets					+= sdm450-pmi632-a11q-merged.dtb \
+					   sdm450-pmi632-a11q-merged.dtb.S
+$(obj)/sdm450-pmi632-a11q-merged.dtb: DTC_FLAGS := -q -Wno-unit_address_vs_reg
+$(obj)/sdm450-pmi632-a11q-merged.dtb: \
+	$(srctree)/arch/arm64/boot/dts/vendor/qcom/sdm450-pmi632-a11q-merged.dts \
+	$(if $(DTC_EXT),$(DTC_EXT),$(objtree)/scripts/dtc/dtc) FORCE
+	$(call if_changed_dep,dtc)
+endif
+
 obj-y					+= $(arm64-obj-y) vdso/ probes/
 obj-m					+= $(arm64-obj-m)
 obj-$(CONFIG_COMPAT_VDSO)		+= vdso32/

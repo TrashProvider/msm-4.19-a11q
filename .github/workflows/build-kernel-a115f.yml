@@ -71,7 +71,7 @@ jobs:
             https://raw.githubusercontent.com/TrashProvider/android_kernel_samsung_sdm450/lineage-21-xxksu-nm/tools/ufdt_apply_overlay
           chmod +x sdm450-tools/tools/mkdtimg sdm450-tools/tools/ufdt_apply_overlay
 
-      - name: Restore ccache
+      - name: Restore CCache
         if: ${{ !inputs.disable_ccache }}
         uses: actions/cache@v4
         with:
@@ -155,7 +155,7 @@ jobs:
         if: ${{ always() && !inputs.disable_ccache }}
         run: ccache -s
 
-      - name: Upload Build Log
+      - name: Upload build log
         uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -164,10 +164,11 @@ jobs:
           compression-level: 9
           if-no-files-found: ignore
 
-      - name: Pack dtbo.img & AnyKernel3
+      - name: Pack AnyKernel3 (Image.gz DTB embedded)
         run: |
           mkdir -p done
           cp out/arch/arm64/boot/Image.gz done/Image.gz
+          cp out/arch/arm64/kernel/sdm450-pmi632-a11q-merged.dtb done/a11q-merged.dtb
           cp out/arch/arm64/boot/dts/vendor/qcom/sdm450-pmi632-a11q.dtb done/dtb
           DTBO="out/arch/arm64/boot/dts/vendor/qcom/samsung-sdm450-qrd-r09-overlay.dtbo"
           ./sdm450-tools/tools/mkdtimg create done/dtbo.img --page_size=2048 \
@@ -177,20 +178,20 @@ jobs:
           git clone --depth=1 https://github.com/nleloc/AnyKernel3.git ak3
           rm -rf ak3/.git
 
+          # Keep stock boot header v2 dtb and signed stock dtbo untouched
+          # the merged DTB is embedded directly inside Image.gz
           cp done/Image.gz ak3/Image.gz
-          cp done/dtb ak3/dtb
-          cp done/dtbo.img ak3/dtbo
 
           sed -i 's/kernel.string=.*/kernel.string=Scamsung A11 (a11q) Linux 4.19/' ak3/anykernel.sh
-          sed -i 's/    flash_boot/    flash_boot\n    flash_dtbo/' ak3/anykernel.sh
 
-      - name: Upload raw kernel files (Image, Image.gz, dtb)
+      - name: Upload raw kernel files (Image.gz, merged dtb, dtbo)
         uses: actions/upload-artifact@v4
         with:
           name: Raw-Kernel-Files
           if-no-files-found: error
           path: |
             done/Image.gz
+            done/a11q-merged.dtb
             done/dtb
             done/dtbo.img
 

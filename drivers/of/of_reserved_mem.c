@@ -24,6 +24,7 @@
 
 #define MAX_RESERVED_REGIONS	64
 static struct reserved_mem reserved_mem[MAX_RESERVED_REGIONS];
+static char reserved_mem_names[MAX_RESERVED_REGIONS][64];
 static int reserved_mem_count;
 
 #if defined(CONFIG_HAVE_MEMBLOCK)
@@ -82,7 +83,9 @@ void __init fdt_reserved_mem_save_node(unsigned long node, const char *uname,
 	}
 
 	rmem->fdt_node = node;
-	rmem->name = uname;
+	strlcpy(reserved_mem_names[reserved_mem_count], uname,
+		sizeof(reserved_mem_names[reserved_mem_count]));
+	rmem->name = reserved_mem_names[reserved_mem_count];
 	rmem->base = base;
 	rmem->size = size;
 

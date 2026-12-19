@@ -189,6 +189,12 @@ static void __init smp_build_mpidr_hash(void)
 		pr_warn("Large number of MPIDR hash buckets detected\n");
 }
 
+#ifdef CONFIG_ARM64_EMBEDDED_DTB_A11Q
+extern bool __init arm64_init_embedded_dtb(const void *boot_fdt);
+extern bool __init arm64_finalize_embedded_dtb(void);
+static bool embedded_dtb_active __initdata;
+#endif
+
 static void __init setup_machine_fdt(phys_addr_t dt_phys)
 {
 	int size;
@@ -211,6 +217,11 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
 
 	/* Early fixups are done, map the FDT as read-only now */
 	fixmap_remap_fdt(dt_phys, &size, PAGE_KERNEL_RO);
+
+#ifdef CONFIG_ARM64_EMBEDDED_DTB_A11Q
+	if (arm64_init_embedded_dtb(dt_virt))
+		embedded_dtb_active = true;
+#endif
 
 	name = of_flat_dt_get_machine_name();
 	if (!name)
@@ -341,8 +352,20 @@ void __init setup_arch(char **cmdline_p)
 	/* Parse the ACPI tables for possible boot-time configuration */
 	acpi_boot_table_init();
 
-	if (acpi_disabled)
+	if (acpi_disabled) {
+#ifdef CONFIG_ARM64_EMBEDDED_DTB_A11Q
+		if (embedded_dtb_active) {
+			if (!arm64_finalize_embedded_dtb())
+				unflatten_and_copy_device_tree();
+			else
+				unflatten_device_tree();
+		} else {
+			unflatten_device_tree();
+		}
+#else
 		unflatten_device_tree();
+#endif
+	}
 
 	bootmem_init();
 

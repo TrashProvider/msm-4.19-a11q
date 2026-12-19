@@ -296,6 +296,18 @@ config MACH_SAMSUNG_A11Q
 	  This enables board support and device trees for Samsung Galaxy A11
 	  (SM-A115F / Huaqin HS70 / ZQL1871) based on SDM450 + PMI632.
 
+config ARM64_EMBEDDED_DTB_A11Q
+	bool "Embed merged 4.19 Device Tree for Samsung Galaxy A11 (a11q)"
+	depends on MACH_SAMSUNG_A11Q
+	select LIBFDT
+	help
+	  Embeds the merged Linux 4.19 device tree (sdm450-pmi632-a11q +
+	  samsung-sdm450-qrd-r09-overlay) directly into the kernel image.
+	  At early boot, runtime bootloader nodes (/chosen, /memory,
+	  /firmware/android, and /memreserve/) are copied from Samsung
+	  aboot's FDT into the embedded 4.19 DTB so stock signed dtbo and
+	  boot.img header v2 remain untouched.
+
 config ARCH_ROCKCHIP
 	bool "Rockchip Platforms"
 	select ARCH_HAS_RESET_CONTROLLER
