@@ -55,6 +55,12 @@
 	qcom,bark-time = <13000>;
 };
 
+&firmware {
+	android {
+		/delete-node/ fstab;
+	};
+};
+
 &soc {
 	led_flash0: qcom,camera-flash {
 		cell-index = <0>;

@@ -77,3 +77,13 @@
 	model = "SAMSUNG SDM450 QRD MP4";
 	qcom,board-id = <0xb 0xf9>;
 };
+
+&firmware {
+	android {
+		/delete-node/ fstab;
+	};
+};
+
+&spmi_bus {
+	/delete-node/ qcom,pmi8950@3;
+};
