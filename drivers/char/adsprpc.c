@@ -1406,6 +1406,7 @@ bail:
 static void context_free(struct smq_invoke_ctx *ctx);
 
 static int context_alloc(struct fastrpc_file *fl, uint32_t kernel,
+			 bool pra_is_kernel,
 			 struct fastrpc_ioctl_invoke_crc *invokefd,
 			 struct smq_invoke_ctx **po)
 {
@@ -1438,10 +1439,16 @@ static int context_alloc(struct fastrpc_file *fl, uint32_t kernel,
 	ctx->overs = (struct overlap *)(&ctx->attrs[bufs]);
 	ctx->overps = (struct overlap **)(&ctx->overs[bufs]);
 
-	K_COPY_FROM_USER(err, kernel, (void *)ctx->lpra, invoke->pra,
-					bufs * sizeof(*ctx->lpra));
-	if (err)
-		goto bail;
+	if (pra_is_kernel) {
+		if (bufs)
+			memcpy(ctx->lpra, invoke->pra,
+			       bufs * sizeof(*ctx->lpra));
+	} else {
+		K_COPY_FROM_USER(err, kernel, (void *)ctx->lpra, invoke->pra,
+				 bufs * sizeof(*ctx->lpra));
+		if (err)
+			goto bail;
+	}
 
 	if (invokefd->fds) {
 		K_COPY_FROM_USER(err, kernel, ctx->fds, invokefd->fds,
@@ -2432,9 +2439,9 @@ static void fastrpc_update_invoke_count(uint32_t handle, int64_t *perf_counter,
 	}
 }
 
-static int fastrpc_internal_invoke(struct fastrpc_file *fl, uint32_t mode,
-				   uint32_t kernel,
-				   struct fastrpc_ioctl_invoke_crc *inv)
+static int fastrpc_internal_invoke_ex(struct fastrpc_file *fl, uint32_t mode,
+				      uint32_t kernel, bool pra_is_kernel,
+				      struct fastrpc_ioctl_invoke_crc *inv)
 {
 	struct smq_invoke_ctx *ctx = NULL;
 	struct fastrpc_ioctl_invoke *invoke = &inv->inv;
@@ -2488,7 +2495,7 @@ static int fastrpc_internal_invoke(struct fastrpc_file *fl, uint32_t mode,
 		}
 	}
 
-	VERIFY(err, 0 == context_alloc(fl, kernel, inv, &ctx));
+	VERIFY(err, 0 == context_alloc(fl, kernel, pra_is_kernel, inv, &ctx));
 	if (err)
 		goto bail;
 
@@ -2551,6 +2558,13 @@ static int fastrpc_internal_invoke(struct fastrpc_file *fl, uint32_t mode,
 		fastrpc_update_invoke_count(invoke->handle, perf_counter,
 						&invoket);
 	return err;
+}
+
+static int fastrpc_internal_invoke(struct fastrpc_file *fl, uint32_t mode,
+				   uint32_t kernel,
+				   struct fastrpc_ioctl_invoke_crc *inv)
+{
+	return fastrpc_internal_invoke_ex(fl, mode, kernel, false, inv);
 }
 
 static int fastrpc_get_spd_session(char *name, int *session, int *cid)
@@ -4510,15 +4524,11 @@ static int fastrpc_setmode(unsigned long ioctl_param,
 	return err;
 }
 
-static int fastrpc_getperf(struct fastrpc_ioctl_perf *ioctl_perf,
-				void *param, struct fastrpc_file *fl)
+static int fastrpc_getperf_kernel(struct fastrpc_ioctl_perf *ioctl_perf,
+				  struct fastrpc_file *fl)
 {
 	int err = 0;
 
-	K_COPY_FROM_USER(err, 0, ioctl_perf,
-				param, sizeof(*ioctl_perf));
-	if (err)
-		goto bail;
 	ioctl_perf->numkeys = PERF_KEY_MAX;
 	if (ioctl_perf->keys) {
 		char *keys = PERF_KEYS;
@@ -4548,6 +4558,22 @@ static int fastrpc_getperf(struct fastrpc_ioctl_perf *ioctl_perf,
 				sizeof(*fperf) - sizeof(struct hlist_node));
 		}
 	}
+bail:
+	return err;
+}
+
+static int fastrpc_getperf(struct fastrpc_ioctl_perf *ioctl_perf,
+				void *param, struct fastrpc_file *fl)
+{
+	int err = 0;
+
+	K_COPY_FROM_USER(err, 0, ioctl_perf,
+				param, sizeof(*ioctl_perf));
+	if (err)
+		goto bail;
+	err = fastrpc_getperf_kernel(ioctl_perf, fl);
+	if (err)
+		goto bail;
 	K_COPY_TO_USER(err, 0, param, ioctl_perf, sizeof(*ioctl_perf));
 	if (err)
 		goto bail;
@@ -4797,6 +4823,94 @@ static long fastrpc_device_ioctl(struct file *file, unsigned int ioctl_num,
  bail:
 	return err;
 }
+
+#ifdef CONFIG_COMPAT
+long fastrpc_device_ioctl_kernel(struct file *file, unsigned int ioctl_num,
+				 void *karg, bool pra_is_kernel)
+{
+	struct fastrpc_file *fl = (struct fastrpc_file *)file->private_data;
+	static bool isquerydone;
+	int err = 0;
+
+	err = fastrpc_check_pd_status(fl,
+			AUDIO_PDR_SERVICE_LOCATION_CLIENT_NAME);
+	if (err)
+		goto bail;
+
+	spin_lock(&fl->hlock);
+	if (fl->file_close == 1) {
+		err = EBADF;
+		pr_warn("adsprpc: fastrpc_device_release is happening, So not sending any new requests to DSP\n");
+		spin_unlock(&fl->hlock);
+		goto bail;
+	}
+	spin_unlock(&fl->hlock);
+
+	switch (ioctl_num) {
+	case FASTRPC_IOCTL_INVOKE_CRC:
+		VERIFY(err, 0 == (err = fastrpc_internal_invoke_ex(fl, fl->mode,
+				0, pra_is_kernel,
+				(struct fastrpc_ioctl_invoke_crc *)karg)));
+		break;
+	case FASTRPC_IOCTL_MMAP:
+	case FASTRPC_IOCTL_MMAP_64:
+		VERIFY(err, 0 == (err = fastrpc_internal_mmap(fl,
+				(struct fastrpc_ioctl_mmap *)karg)));
+		break;
+	case FASTRPC_IOCTL_MUNMAP:
+	case FASTRPC_IOCTL_MUNMAP_64:
+		VERIFY(err, 0 == (err = fastrpc_internal_munmap(fl,
+				(struct fastrpc_ioctl_munmap *)karg)));
+		break;
+	case FASTRPC_IOCTL_GETPERF:
+		err = fastrpc_getperf_kernel(
+				(struct fastrpc_ioctl_perf *)karg, fl);
+		break;
+	case FASTRPC_IOCTL_CONTROL:
+		VERIFY(err, 0 == (err = fastrpc_internal_control(fl,
+				(struct fastrpc_ioctl_control *)karg)));
+		break;
+	case FASTRPC_IOCTL_GETINFO:
+		VERIFY(err, 0 == (err = fastrpc_get_info(fl,
+				(uint32_t *)karg)));
+		break;
+	case FASTRPC_IOCTL_INIT_ATTRS:
+	{
+		struct fastrpc_ioctl_init_attrs *init = karg;
+
+		VERIFY(err, init->init.filelen < INIT_FILELEN_MAX);
+		if (err)
+			goto bail;
+		VERIFY(err, init->init.memlen < INIT_MEMLEN_MAX);
+		if (err)
+			goto bail;
+		VERIFY(err, 0 == (err = fastrpc_init_process(fl, init)));
+		if (err)
+			goto bail;
+		if ((fl->cid == CDSP_DOMAIN_ID) && !isquerydone) {
+			if (!fastrpc_update_cdsp_support(fl))
+				isquerydone = true;
+		}
+		break;
+	}
+	case FASTRPC_IOCTL_GET_DSP_INFO:
+	{
+		struct fastrpc_ioctl_dsp_capabilities *dsp_cap = karg;
+
+		VERIFY(err, dsp_cap->domain < NUM_CHANNELS);
+		if (err)
+			goto bail;
+		err = fastrpc_get_info_from_kernel(dsp_cap, fl);
+		break;
+	}
+	default:
+		err = -ENOTTY;
+		break;
+	}
+ bail:
+	return err;
+}
+#endif
 
 static int fastrpc_restart_notifier_cb(struct notifier_block *nb,
 					unsigned long code,

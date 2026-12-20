@@ -4,6 +4,7 @@
  */
 #include <linux/compat.h>
 #include <linux/fs.h>
+#include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/msm_ion.h>
 
@@ -153,261 +154,198 @@ struct compat_fastrpc_ioctl_dsp_capabilities {
 	compat_uint_t dsp_attributes[FASTRPC_MAX_DSP_ATTRIBUTES];
 };
 
-static int compat_get_fastrpc_ioctl_invoke(
-			struct compat_fastrpc_ioctl_invoke_crc __user *inv32,
-			struct fastrpc_ioctl_invoke_crc __user **inva,
-			unsigned int cmd, compat_uint_t sc)
+static int compat_fastrpc_invoke(struct file *filp, unsigned int cmd,
+				 unsigned long arg)
 {
-	compat_uint_t u;
-	compat_size_t s;
+	struct compat_fastrpc_ioctl_invoke_crc __user *inv32 = compat_ptr(arg);
+	struct fastrpc_ioctl_invoke_crc inv;
+	union compat_remote_arg __user *pra32;
+	union remote_arg *kpra = NULL;
+	compat_uint_t handle, sc;
 	compat_uptr_t p;
-	struct fastrpc_ioctl_invoke_crc *inv;
-	union compat_remote_arg *pra32;
-	union remote_arg *pra;
+	compat_size_t s;
 	int err, len, j;
 
-	len = REMOTE_SCALARS_LENGTH(sc);
-	VERIFY(err, NULL != (inv = compat_alloc_user_space(
-				sizeof(*inv) + len * sizeof(*pra))));
+	memset(&inv, 0, sizeof(inv));
+
+	err = get_user(sc, &inv32->inv.sc);
+	err |= get_user(handle, &inv32->inv.handle);
+	err |= get_user(p, &inv32->inv.pra);
 	if (err)
 		return -EFAULT;
 
-	pra = (union remote_arg *)(inv + 1);
-	err = put_user(pra, &inv->inv.pra);
-	err |= put_user(sc, &inv->inv.sc);
-	err |= get_user(u, &inv32->inv.handle);
-	err |= put_user(u, &inv->inv.handle);
-	err |= get_user(p, &inv32->inv.pra);
-	if (err)
-		return err;
+	inv.inv.handle = handle;
+	inv.inv.sc = sc;
 
-	pra32 = compat_ptr(p);
-	pra = (union remote_arg *)(inv + 1);
-	for (j = 0; j < len; j++) {
-		err |= get_user(p, &pra32[j].buf.pv);
-		err |= put_user(p, (uintptr_t *)&pra[j].buf.pv);
-		err |= get_user(s, &pra32[j].buf.len);
-		err |= put_user(s, &pra[j].buf.len);
+	len = REMOTE_SCALARS_LENGTH(sc);
+	if (len > 0) {
+		kpra = kmalloc_array(len, sizeof(*kpra), GFP_KERNEL);
+		if (!kpra)
+			return -ENOMEM;
+
+		pra32 = compat_ptr(p);
+		for (j = 0; j < len; j++) {
+			err |= get_user(p, &pra32[j].buf.pv);
+			err |= get_user(s, &pra32[j].buf.len);
+			if (err) {
+				kfree(kpra);
+				return -EFAULT;
+			}
+			kpra[j].buf.pv = compat_ptr(p);
+			kpra[j].buf.len = s;
+		}
+		inv.inv.pra = kpra;
 	}
 
-	err |= put_user(NULL, &inv->fds);
 	if (cmd != COMPAT_FASTRPC_IOCTL_INVOKE) {
-		err |= get_user(p, &inv32->fds);
-		err |= put_user(p, (compat_uptr_t *)&inv->fds);
+		err = get_user(p, &inv32->fds);
+		if (err) {
+			kfree(kpra);
+			return -EFAULT;
+		}
+		inv.fds = compat_ptr(p);
 	}
-	err |= put_user(NULL, &inv->attrs);
 	if ((cmd == COMPAT_FASTRPC_IOCTL_INVOKE_ATTRS) ||
-		(cmd == COMPAT_FASTRPC_IOCTL_INVOKE_CRC)) {
-		err |= get_user(p, &inv32->attrs);
-		err |= put_user(p, (compat_uptr_t *)&inv->attrs);
+	    (cmd == COMPAT_FASTRPC_IOCTL_INVOKE_CRC)) {
+		err = get_user(p, &inv32->attrs);
+		if (err) {
+			kfree(kpra);
+			return -EFAULT;
+		}
+		inv.attrs = compat_ptr(p);
 	}
-	err |= put_user(NULL, (compat_uptr_t __user **)&inv->crc);
 	if (cmd == COMPAT_FASTRPC_IOCTL_INVOKE_CRC) {
-		err |= get_user(p, &inv32->crc);
-		err |= put_user(p, (compat_uptr_t __user *)&inv->crc);
+		err = get_user(p, &inv32->crc);
+		if (err) {
+			kfree(kpra);
+			return -EFAULT;
+		}
+		inv.crc = compat_ptr(p);
 	}
 
-	*inva = inv;
+	err = fastrpc_device_ioctl_kernel(filp, FASTRPC_IOCTL_INVOKE_CRC,
+					  &inv, true);
+	kfree(kpra);
 	return err;
 }
 
-static int compat_get_fastrpc_ioctl_mmap(
-			struct compat_fastrpc_ioctl_mmap __user *map32,
-			struct fastrpc_ioctl_mmap __user *map)
+static int compat_fastrpc_mmap(struct file *filp, unsigned long arg)
 {
-	compat_uint_t u;
-	compat_int_t i;
-	compat_size_t s;
-	compat_uptr_t p;
-	int err;
+	struct compat_fastrpc_ioctl_mmap __user *map32 = compat_ptr(arg);
+	struct compat_fastrpc_ioctl_mmap m32;
+	struct fastrpc_ioctl_mmap map;
+	long ret;
 
-	err = get_user(i, &map32->fd);
-	err |= put_user(i, &map->fd);
-	err |= get_user(u, &map32->flags);
-	err |= put_user(u, &map->flags);
-	err |= get_user(p, &map32->vaddrin);
-	err |= put_user(p, (uintptr_t *)&map->vaddrin);
-	err |= get_user(s, &map32->size);
-	err |= put_user(s, &map->size);
+	if (copy_from_user(&m32, map32, sizeof(m32)))
+		return -EFAULT;
 
-	return err;
+	memset(&map, 0, sizeof(map));
+	map.fd = m32.fd;
+	map.flags = m32.flags;
+	map.vaddrin = (uintptr_t)compat_ptr(m32.vaddrin);
+	map.size = m32.size;
+
+	ret = fastrpc_device_ioctl_kernel(filp, FASTRPC_IOCTL_MMAP,
+					  &map, false);
+	if (ret)
+		return ret;
+
+	if (put_user((compat_uptr_t)map.vaddrout, &map32->vaddrout))
+		return -EFAULT;
+	return 0;
 }
 
-static int compat_get_fastrpc_ioctl_mmap_64(
-			struct compat_fastrpc_ioctl_mmap_64 __user *map32,
-			struct fastrpc_ioctl_mmap __user *map)
+static int compat_fastrpc_mmap_64(struct file *filp, unsigned long arg)
 {
-	compat_uint_t u;
-	compat_int_t i;
-	compat_size_t s;
-	compat_u64 p;
-	int err;
+	struct compat_fastrpc_ioctl_mmap_64 __user *map32 = compat_ptr(arg);
+	struct compat_fastrpc_ioctl_mmap_64 m32;
+	struct fastrpc_ioctl_mmap map;
+	long ret;
 
-	err = get_user(i, &map32->fd);
-	err |= put_user(i, &map->fd);
-	err |= get_user(u, &map32->flags);
-	err |= put_user(u, &map->flags);
-	err |= get_user(p, &map32->vaddrin);
-	err |= put_user(p, &map->vaddrin);
-	err |= get_user(s, &map32->size);
-	err |= put_user(s, &map->size);
+	if (copy_from_user(&m32, map32, sizeof(m32)))
+		return -EFAULT;
 
-	return err;
+	memset(&map, 0, sizeof(map));
+	map.fd = m32.fd;
+	map.flags = m32.flags;
+	map.vaddrin = (uintptr_t)m32.vaddrin;
+	map.size = m32.size;
+
+	ret = fastrpc_device_ioctl_kernel(filp, FASTRPC_IOCTL_MMAP_64,
+					  &map, false);
+	if (ret)
+		return ret;
+
+	if (put_user((compat_u64)map.vaddrout, &map32->vaddrout))
+		return -EFAULT;
+	return 0;
 }
 
-static int compat_put_fastrpc_ioctl_mmap(
-			struct compat_fastrpc_ioctl_mmap __user *map32,
-			struct fastrpc_ioctl_mmap __user *map)
+static int compat_fastrpc_munmap(struct file *filp, unsigned long arg)
 {
-	compat_uptr_t p;
-	int err;
+	struct compat_fastrpc_ioctl_munmap __user *unmap32 = compat_ptr(arg);
+	struct compat_fastrpc_ioctl_munmap u32;
+	struct fastrpc_ioctl_munmap unmap;
 
-	err = get_user(p, &map->vaddrout);
-	err |= put_user(p, &map32->vaddrout);
+	if (copy_from_user(&u32, unmap32, sizeof(u32)))
+		return -EFAULT;
 
-	return err;
+	unmap.vaddrout = (uintptr_t)compat_ptr(u32.vaddrout);
+	unmap.size = u32.size;
+
+	return fastrpc_device_ioctl_kernel(filp, FASTRPC_IOCTL_MUNMAP,
+					   &unmap, false);
 }
 
-static int compat_put_fastrpc_ioctl_mmap_64(
-			struct compat_fastrpc_ioctl_mmap_64 __user *map32,
-			struct fastrpc_ioctl_mmap __user *map)
+static int compat_fastrpc_munmap_64(struct file *filp, unsigned long arg)
 {
-	compat_u64 p;
-	int err;
+	struct compat_fastrpc_ioctl_munmap_64 __user *unmap32 = compat_ptr(arg);
+	struct compat_fastrpc_ioctl_munmap_64 u32;
+	struct fastrpc_ioctl_munmap unmap;
 
-	err = get_user(p, &map->vaddrout);
-	err |= put_user(p, &map32->vaddrout);
+	if (copy_from_user(&u32, unmap32, sizeof(u32)))
+		return -EFAULT;
 
-	return err;
+	unmap.vaddrout = (uintptr_t)u32.vaddrout;
+	unmap.size = u32.size;
+
+	return fastrpc_device_ioctl_kernel(filp, FASTRPC_IOCTL_MUNMAP_64,
+					   &unmap, false);
 }
 
-static int compat_get_fastrpc_ioctl_munmap(
-			struct compat_fastrpc_ioctl_munmap __user *unmap32,
-			struct fastrpc_ioctl_munmap __user *unmap)
+static int compat_fastrpc_init(struct file *filp, unsigned int cmd,
+			       unsigned long arg)
 {
-	compat_uptr_t p;
-	compat_size_t s;
-	int err;
+	struct compat_fastrpc_ioctl_init_attrs __user *init32 = compat_ptr(arg);
+	struct compat_fastrpc_ioctl_init i32;
+	struct fastrpc_ioctl_init_attrs init;
+	compat_int_t attrs = 0, siglen = 0;
 
-	err = get_user(p, &unmap32->vaddrout);
-	err |= put_user(p, &unmap->vaddrout);
-	err |= get_user(s, &unmap32->size);
-	err |= put_user(s, &unmap->size);
+	if (copy_from_user(&i32, &init32->init, sizeof(i32)))
+		return -EFAULT;
 
-	return err;
-}
-
-static int compat_get_fastrpc_ioctl_munmap_64(
-			struct compat_fastrpc_ioctl_munmap_64 __user *unmap32,
-			struct fastrpc_ioctl_munmap __user *unmap)
-{
-	compat_u64 p;
-	compat_size_t s;
-	int err;
-
-	err = get_user(p, &unmap32->vaddrout);
-	err |= put_user(p, &unmap->vaddrout);
-	err |= get_user(s, &unmap32->size);
-	err |= put_user(s, &unmap->size);
-
-	return err;
-}
-
-static int compat_get_fastrpc_ioctl_perf(
-			struct compat_fastrpc_ioctl_perf __user *perf32,
-			struct fastrpc_ioctl_perf __user *perf)
-{
-	compat_uptr_t p;
-	int err;
-
-	err = get_user(p, &perf32->data);
-	err |= put_user(p, &perf->data);
-	err |= get_user(p, &perf32->keys);
-	err |= put_user(p, &perf->keys);
-
-	return err;
-}
-
-static int compat_get_fastrpc_ioctl_control(
-			struct compat_fastrpc_ioctl_control __user *ctrl32,
-			struct fastrpc_ioctl_control __user *ctrl)
-{
-	compat_uptr_t p;
-	int err;
-
-	err = get_user(p, &ctrl32->req);
-	err |= put_user(p, &ctrl->req);
-	if (p == FASTRPC_CONTROL_LATENCY) {
-		err |= get_user(p, &ctrl32->lp.enable);
-		err |= put_user(p, &ctrl->lp.enable);
-		err |= get_user(p, &ctrl32->lp.latency);
-		err |= put_user(p, &ctrl->lp.latency);
-	} else if (p == FASTRPC_CONTROL_WAKELOCK) {
-		err |= get_user(p, &ctrl32->wp.enable);
-		err |= put_user(p, &ctrl->wp.enable);
-	} else if (p == FASTRPC_CONTROL_PM) {
-		err |= get_user(p, &ctrl32->pm.timeout);
-		err |= put_user(p, &ctrl->pm.timeout);
-	}
-
-	return err;
-}
-
-static int compat_get_fastrpc_ioctl_init(
-			struct compat_fastrpc_ioctl_init_attrs __user *init32,
-			struct fastrpc_ioctl_init_attrs __user *init,
-			unsigned int cmd)
-{
-	compat_uint_t u;
-	compat_uptr_t p;
-	compat_int_t i;
-	int err;
-
-	err = get_user(u, &init32->init.flags);
-	err |= put_user(u, &init->init.flags);
-	err |= get_user(p, &init32->init.file);
-	err |= put_user(p, &init->init.file);
-	err |= get_user(i, &init32->init.filelen);
-	err |= put_user(i, &init->init.filelen);
-	err |= get_user(i, &init32->init.filefd);
-	err |= put_user(i, &init->init.filefd);
-	err |= get_user(p, &init32->init.mem);
-	err |= put_user(p, &init->init.mem);
-	err |= get_user(i, &init32->init.memlen);
-	err |= put_user(i, &init->init.memlen);
-	err |= get_user(i, &init32->init.memfd);
-	err |= put_user(i, &init->init.memfd);
-
-	err |= put_user(0, &init->attrs);
 	if (cmd == COMPAT_FASTRPC_IOCTL_INIT_ATTRS) {
-		err |= get_user(i, &init32->attrs);
-		err |= put_user(i, (compat_uptr_t *)&init->attrs);
+		if (get_user(attrs, &init32->attrs) ||
+		    get_user(siglen, &init32->siglen))
+			return -EFAULT;
 	}
 
-	err |= put_user(0, &init->siglen);
-	if (cmd == COMPAT_FASTRPC_IOCTL_INIT_ATTRS) {
-		err |= get_user(i, &init32->siglen);
-		err |= put_user(i, (compat_uptr_t *)&init->siglen);
-	}
+	if (i32.filelen < 0 || i32.memlen < 0)
+		return -EINVAL;
 
-	return err;
-}
+	memset(&init, 0, sizeof(init));
+	init.init.flags = i32.flags;
+	init.init.file = (uintptr_t)compat_ptr(i32.file);
+	init.init.filelen = i32.filelen;
+	init.init.filefd = i32.filefd;
+	init.init.mem = (uintptr_t)compat_ptr(i32.mem);
+	init.init.memlen = i32.memlen;
+	init.init.memfd = i32.memfd;
+	init.attrs = attrs;
+	init.siglen = siglen;
 
-static int compat_put_fastrpc_ioctl_get_dsp_info(
-		struct compat_fastrpc_ioctl_dsp_capabilities __user *info32,
-		struct fastrpc_ioctl_dsp_capabilities __user *info)
-{
-	compat_uint_t u, *dsp_attr, *dsp_attr_32;
-	int err, ii;
-
-	dsp_attr = info->dsp_attributes;
-	dsp_attr_32 = info32->dsp_attributes;
-	for (ii = 0, err = 0; ii < FASTRPC_MAX_DSP_ATTRIBUTES; ii++) {
-		err |= get_user(u, dsp_attr++);
-		err |= put_user(u, dsp_attr_32++);
-	}
-
-	return err;
+	return fastrpc_device_ioctl_kernel(filp, FASTRPC_IOCTL_INIT_ATTRS,
+					   &init, false);
 }
 
 static int fastrpc_setmode(struct file *filp, unsigned int cmd,
@@ -417,100 +355,98 @@ static int fastrpc_setmode(struct file *filp, unsigned int cmd,
 					(unsigned long)compat_ptr(arg));
 }
 
-static int compat_fastrpc_control(struct file *filp,
-		unsigned long arg)
+static int compat_fastrpc_control(struct file *filp, unsigned long arg)
 {
-	int err = 0;
-	struct compat_fastrpc_ioctl_control __user *ctrl32;
-	struct fastrpc_ioctl_control __user *ctrl;
-	compat_uptr_t p;
+	struct compat_fastrpc_ioctl_control __user *ctrl32 = compat_ptr(arg);
+	struct fastrpc_ioctl_control ctrl;
+	compat_uint_t req, u1, u2;
+	long ret;
 
-	ctrl32 = compat_ptr(arg);
-	VERIFY(err, NULL != (ctrl = compat_alloc_user_space(
-						sizeof(*ctrl))));
-	if (err)
+	memset(&ctrl, 0, sizeof(ctrl));
+	if (get_user(req, &ctrl32->req))
 		return -EFAULT;
-	VERIFY(err, 0 == compat_get_fastrpc_ioctl_control(ctrl32,
-						ctrl));
-	if (err)
-		return err;
-	err = filp->f_op->unlocked_ioctl(filp, FASTRPC_IOCTL_CONTROL,
-						(unsigned long)ctrl);
-	if (err)
-		return err;
-	err = get_user(p, &ctrl32->req);
-	if (err)
-		return err;
-	if (p == FASTRPC_CONTROL_KALLOC) {
-		err = get_user(p, &ctrl->kalloc.kalloc_support);
-		err |= put_user(p, &ctrl32->kalloc.kalloc_support);
+	ctrl.req = req;
+
+	if (req == FASTRPC_CONTROL_LATENCY) {
+		if (get_user(u1, &ctrl32->lp.enable) ||
+		    get_user(u2, &ctrl32->lp.latency))
+			return -EFAULT;
+		ctrl.lp.enable = u1;
+		ctrl.lp.latency = u2;
+	} else if (req == FASTRPC_CONTROL_WAKELOCK) {
+		if (get_user(u1, &ctrl32->wp.enable))
+			return -EFAULT;
+		ctrl.wp.enable = u1;
+	} else if (req == FASTRPC_CONTROL_PM) {
+		if (get_user(u1, &ctrl32->pm.timeout))
+			return -EFAULT;
+		ctrl.pm.timeout = u1;
 	}
-	return err;
-}
 
-static int compat_fastrpc_getperf(struct file *filp,
-		unsigned long arg)
-{
-	int err = 0;
-	struct compat_fastrpc_ioctl_perf __user *perf32;
-	struct fastrpc_ioctl_perf *perf;
-	compat_uint_t u;
-	long ret;
-
-	perf32 = compat_ptr(arg);
-	VERIFY(err, NULL != (perf = compat_alloc_user_space(
-						sizeof(*perf))));
-	if (err)
-		return -EFAULT;
-	VERIFY(err, 0 == compat_get_fastrpc_ioctl_perf(perf32,
-						perf));
-	if (err)
-		return err;
-	ret = filp->f_op->unlocked_ioctl(filp, FASTRPC_IOCTL_GETPERF,
-						(unsigned long)perf);
-	if (ret)
-		return ret;
-	err = get_user(u, &perf->numkeys);
-	err |= put_user(u, &perf32->numkeys);
-	return err;
-}
-
-static int compat_fastrpc_get_dsp_info(struct file *filp,
-		unsigned long arg)
-{
-	struct compat_fastrpc_ioctl_dsp_capabilities __user *info32;
-	struct fastrpc_ioctl_dsp_capabilities *info;
-	compat_uint_t u;
-	long ret;
-	int err = 0;
-
-	info32 = compat_ptr(arg);
-	VERIFY(err, NULL != (info = compat_alloc_user_space(
-						sizeof(*info))));
-	if (err)
-		return -EFAULT;
-
-	err = get_user(u, &info32->domain);
-	err |= put_user(u, &info->domain);
-	if (err)
-		return err;
-
-	ret = filp->f_op->unlocked_ioctl(filp,
-			FASTRPC_IOCTL_GET_DSP_INFO,
-			(unsigned long)info);
+	ret = fastrpc_device_ioctl_kernel(filp, FASTRPC_IOCTL_CONTROL,
+					  &ctrl, false);
 	if (ret)
 		return ret;
 
-	err = compat_put_fastrpc_ioctl_get_dsp_info(info32, info);
-	return err;
+	if (req == FASTRPC_CONTROL_KALLOC) {
+		if (put_user(ctrl.kalloc.kalloc_support,
+			     &ctrl32->kalloc.kalloc_support))
+			return -EFAULT;
+	}
+	return 0;
+}
+
+static int compat_fastrpc_getperf(struct file *filp, unsigned long arg)
+{
+	struct compat_fastrpc_ioctl_perf __user *perf32 = compat_ptr(arg);
+	struct compat_fastrpc_ioctl_perf p32;
+	struct fastrpc_ioctl_perf perf;
+	long ret;
+
+	if (copy_from_user(&p32, perf32, sizeof(p32)))
+		return -EFAULT;
+
+	memset(&perf, 0, sizeof(perf));
+	perf.data = (uintptr_t)compat_ptr(p32.data);
+	perf.keys = (uintptr_t)compat_ptr(p32.keys);
+
+	ret = fastrpc_device_ioctl_kernel(filp, FASTRPC_IOCTL_GETPERF,
+					  &perf, false);
+	if (ret)
+		return ret;
+
+	if (put_user(perf.numkeys, &perf32->numkeys))
+		return -EFAULT;
+	return 0;
+}
+
+static int compat_fastrpc_get_dsp_info(struct file *filp, unsigned long arg)
+{
+	struct compat_fastrpc_ioctl_dsp_capabilities __user *info32 =
+							compat_ptr(arg);
+	struct fastrpc_ioctl_dsp_capabilities info;
+	compat_uint_t domain;
+	long ret;
+
+	memset(&info, 0, sizeof(info));
+	if (get_user(domain, &info32->domain))
+		return -EFAULT;
+	info.domain = domain;
+
+	ret = fastrpc_device_ioctl_kernel(filp, FASTRPC_IOCTL_GET_DSP_INFO,
+					  &info, false);
+	if (ret)
+		return ret;
+
+	if (copy_to_user(info32->dsp_attributes, info.dsp_attributes,
+			 sizeof(info.dsp_attributes)))
+		return -EFAULT;
+	return 0;
 }
 
 long compat_fastrpc_device_ioctl(struct file *filp, unsigned int cmd,
 				unsigned long arg)
 {
-	int err = 0;
-	compat_uint_t sc;
-
 	if (!filp->f_op || !filp->f_op->unlocked_ioctl)
 		return -ENOTTY;
 
@@ -519,155 +455,42 @@ long compat_fastrpc_device_ioctl(struct file *filp, unsigned int cmd,
 	case COMPAT_FASTRPC_IOCTL_INVOKE_FD:
 	case COMPAT_FASTRPC_IOCTL_INVOKE_ATTRS:
 	case COMPAT_FASTRPC_IOCTL_INVOKE_CRC:
-	{
-		struct compat_fastrpc_ioctl_invoke_crc __user *inv32 = NULL;
-		struct fastrpc_ioctl_invoke_crc __user *inv = NULL;
-
-		inv32 = compat_ptr(arg);
-		err = get_user(sc, &inv32->inv.sc);
-		if (err)
-			return err;
-
-		VERIFY(err, 0 == compat_get_fastrpc_ioctl_invoke(inv32,
-							&inv, cmd, sc));
-		if (err)
-			return err;
-		return filp->f_op->unlocked_ioctl(filp,
-				FASTRPC_IOCTL_INVOKE_CRC, (unsigned long)inv);
-	}
+		return compat_fastrpc_invoke(filp, cmd, arg);
 	case COMPAT_FASTRPC_IOCTL_MMAP:
-	{
-		struct compat_fastrpc_ioctl_mmap __user *map32;
-		struct fastrpc_ioctl_mmap __user *map;
-		long ret;
-
-		map32 = compat_ptr(arg);
-		VERIFY(err, NULL != (map = compat_alloc_user_space(
-							sizeof(*map))));
-		if (err)
-			return -EFAULT;
-		VERIFY(err, 0 == compat_get_fastrpc_ioctl_mmap(map32, map));
-		if (err)
-			return err;
-		ret = filp->f_op->unlocked_ioctl(filp, FASTRPC_IOCTL_MMAP,
-							(unsigned long)map);
-		if (ret)
-			return ret;
-		VERIFY(err, 0 == compat_put_fastrpc_ioctl_mmap(map32, map));
-		return err;
-	}
+		return compat_fastrpc_mmap(filp, arg);
 	case COMPAT_FASTRPC_IOCTL_MMAP_64:
-	{
-		struct compat_fastrpc_ioctl_mmap_64  __user *map32;
-		struct fastrpc_ioctl_mmap __user *map;
-		long ret;
-
-		map32 = compat_ptr(arg);
-		VERIFY(err, NULL != (map = compat_alloc_user_space(
-							sizeof(*map))));
-		if (err)
-			return -EFAULT;
-		VERIFY(err, 0 == compat_get_fastrpc_ioctl_mmap_64(map32, map));
-		if (err)
-			return err;
-		ret = filp->f_op->unlocked_ioctl(filp, FASTRPC_IOCTL_MMAP_64,
-							(unsigned long)map);
-		if (ret)
-			return ret;
-		VERIFY(err, 0 == compat_put_fastrpc_ioctl_mmap_64(map32, map));
-		return err;
-	}
+		return compat_fastrpc_mmap_64(filp, arg);
 	case COMPAT_FASTRPC_IOCTL_MUNMAP:
-	{
-		struct compat_fastrpc_ioctl_munmap __user *unmap32;
-		struct fastrpc_ioctl_munmap __user *unmap;
-
-		unmap32 = compat_ptr(arg);
-		VERIFY(err, NULL != (unmap = compat_alloc_user_space(
-							sizeof(*unmap))));
-		if (err)
-			return -EFAULT;
-		VERIFY(err, 0 == compat_get_fastrpc_ioctl_munmap(unmap32,
-							unmap));
-		if (err)
-			return err;
-		return filp->f_op->unlocked_ioctl(filp, FASTRPC_IOCTL_MUNMAP,
-							(unsigned long)unmap);
-	}
+		return compat_fastrpc_munmap(filp, arg);
 	case COMPAT_FASTRPC_IOCTL_MUNMAP_64:
-	{
-		struct compat_fastrpc_ioctl_munmap_64 __user *unmap32;
-		struct fastrpc_ioctl_munmap __user *unmap;
-
-		unmap32 = compat_ptr(arg);
-		VERIFY(err, NULL != (unmap = compat_alloc_user_space(
-							sizeof(*unmap))));
-		if (err)
-			return -EFAULT;
-		VERIFY(err, 0 == compat_get_fastrpc_ioctl_munmap_64(unmap32,
-							unmap));
-		if (err)
-			return err;
-		return filp->f_op->unlocked_ioctl(filp, FASTRPC_IOCTL_MUNMAP_64,
-							(unsigned long)unmap);
-	}
+		return compat_fastrpc_munmap_64(filp, arg);
 	case COMPAT_FASTRPC_IOCTL_INIT:
-		/* fall through */
 	case COMPAT_FASTRPC_IOCTL_INIT_ATTRS:
-	{
-		struct compat_fastrpc_ioctl_init_attrs __user *init32;
-		struct fastrpc_ioctl_init_attrs __user *init;
-
-		init32 = compat_ptr(arg);
-		VERIFY(err, NULL != (init = compat_alloc_user_space(
-							sizeof(*init))));
-		if (err)
-			return -EFAULT;
-		VERIFY(err, 0 == compat_get_fastrpc_ioctl_init(init32,
-							init, cmd));
-		if (err)
-			return err;
-		return filp->f_op->unlocked_ioctl(filp,
-			 FASTRPC_IOCTL_INIT_ATTRS, (unsigned long)init);
-	}
+		return compat_fastrpc_init(filp, cmd, arg);
 	case FASTRPC_IOCTL_GETINFO:
 	{
-		compat_uptr_t __user *info32;
-		uint32_t __user *info;
-		compat_uint_t u;
+		compat_uint_t __user *info32 = compat_ptr(arg);
+		uint32_t info;
 		long ret;
 
-		info32 = compat_ptr(arg);
-		VERIFY(err, NULL != (info = compat_alloc_user_space(
-							sizeof(*info))));
-		if (err)
+		if (get_user(info, info32))
 			return -EFAULT;
-		err = get_user(u, info32);
-		err |= put_user(u, info);
-		if (err)
-			return err;
-		ret = filp->f_op->unlocked_ioctl(filp, FASTRPC_IOCTL_GETINFO,
-							(unsigned long)info);
+		ret = fastrpc_device_ioctl_kernel(filp, FASTRPC_IOCTL_GETINFO,
+						  &info, false);
 		if (ret)
 			return ret;
-		err = get_user(u, info);
-		err |= put_user(u, info32);
-		return err;
+		if (put_user(info, info32))
+			return -EFAULT;
+		return 0;
 	}
 	case FASTRPC_IOCTL_SETMODE:
 		return fastrpc_setmode(filp, cmd, arg);
 	case COMPAT_FASTRPC_IOCTL_CONTROL:
-	{
 		return compat_fastrpc_control(filp, arg);
-	}
 	case COMPAT_FASTRPC_IOCTL_GETPERF:
-	{
 		return compat_fastrpc_getperf(filp, arg);
-	}
 	case COMPAT_FASTRPC_IOCTL_GET_DSP_INFO:
-	{
 		return compat_fastrpc_get_dsp_info(filp, arg);
-	}
 	default:
 		return -ENOIOCTLCMD;
 	}

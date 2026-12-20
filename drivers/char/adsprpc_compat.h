@@ -9,6 +9,8 @@
 
 long compat_fastrpc_device_ioctl(struct file *filp, unsigned int cmd,
 				unsigned long arg);
+long fastrpc_device_ioctl_kernel(struct file *file, unsigned int ioctl_num,
+				 void *karg, bool pra_is_kernel);
 #else
 
 #define compat_fastrpc_device_ioctl	NULL
