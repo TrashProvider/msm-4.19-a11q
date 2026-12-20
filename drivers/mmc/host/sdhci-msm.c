@@ -4699,7 +4699,6 @@ void sdhci_msm_pm_qos_irq_init(struct sdhci_host *host)
 {
 	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
 	struct sdhci_msm_host *msm_host = pltfm_host->priv;
-	struct sdhci_msm_pm_qos_latency *irq_latency;
 	int ret;
 
 	if (!msm_host->pdata->pm_qos_data.irq_valid)
@@ -4723,10 +4722,8 @@ void sdhci_msm_pm_qos_irq_init(struct sdhci_host *host)
 
 	INIT_DELAYED_WORK(&msm_host->pm_qos_irq.unvote_work,
 		sdhci_msm_pm_qos_irq_unvote_work);
-	/* For initialization phase, set the performance latency */
-	irq_latency = &msm_host->pdata->pm_qos_data.irq_latency;
-	msm_host->pm_qos_irq.latency =
-		irq_latency->latency[SDHCI_PERFORMANCE_MODE];
+	/* Start unvoted so idle/empty slots do not hold 2us DMA latency forever */
+	msm_host->pm_qos_irq.latency = PM_QOS_DEFAULT_VALUE;
 	pm_qos_add_request(&msm_host->pm_qos_irq.req, PM_QOS_CPU_DMA_LATENCY,
 			msm_host->pm_qos_irq.latency);
 	msm_host->pm_qos_irq.enabled = true;
@@ -4889,9 +4886,19 @@ bool sdhci_msm_pm_qos_cpu_unvote(struct sdhci_host *host, int cpu, bool async)
 	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
 	struct sdhci_msm_host *msm_host = pltfm_host->priv;
 	int group = sdhci_msm_get_cpu_group(msm_host, cpu);
+	int counter;
 
-	if (!msm_host->pm_qos_group_enable || group < 0 ||
-		atomic_dec_return(&msm_host->pm_qos[group].counter))
+	if (!msm_host->pm_qos_group_enable || group < 0)
+		return false;
+
+	do {
+		counter = atomic_read(&msm_host->pm_qos[group].counter);
+		if (counter <= 0)
+			return false;
+	} while (atomic_cmpxchg(&msm_host->pm_qos[group].counter,
+				counter, counter - 1) != counter);
+
+	if (counter - 1 > 0)
 		return false;
 
 	if (async) {
@@ -4979,40 +4986,32 @@ static void sdhci_msm_pre_req(struct sdhci_host *host,
 	int group;
 	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
 	struct sdhci_msm_host *msm_host = pltfm_host->priv;
-	int prev_group = sdhci_msm_get_cpu_group(msm_host,
-			msm_host->pm_qos_prev_cpu);
 
 	sdhci_msm_pm_qos_irq_vote(host);
 
-	cpu = get_cpu();
-	put_cpu();
+	if (!msm_host->pm_qos_group_enable)
+		return;
+
+	cpu = raw_smp_processor_id();
 	group = sdhci_msm_get_cpu_group(msm_host, cpu);
 	if (group < 0)
 		return;
 
-	if (group != prev_group && prev_group >= 0) {
-		sdhci_msm_pm_qos_cpu_unvote(host,
-				msm_host->pm_qos_prev_cpu, false);
-		prev_group = -1; /* make sure to vote for new group */
-	}
-
-	if (prev_group < 0) {
-		sdhci_msm_pm_qos_cpu_vote(host,
-				msm_host->pdata->pm_qos_data.latency, cpu);
-		msm_host->pm_qos_prev_cpu = cpu;
-	}
+	sdhci_msm_pm_qos_cpu_vote(host,
+			msm_host->pdata->pm_qos_data.latency, cpu);
+	mmc_req->pm_qos_cpu = cpu + 1;
 }
 
 static void sdhci_msm_post_req(struct sdhci_host *host,
 				struct mmc_request *mmc_req)
 {
-	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = pltfm_host->priv;
-
 	sdhci_msm_pm_qos_irq_unvote(host, false);
 
-	if (sdhci_msm_pm_qos_cpu_unvote(host, msm_host->pm_qos_prev_cpu, false))
-		msm_host->pm_qos_prev_cpu = -1;
+	if (mmc_req->pm_qos_cpu > 0) {
+		sdhci_msm_pm_qos_cpu_unvote(host, mmc_req->pm_qos_cpu - 1,
+					    false);
+		mmc_req->pm_qos_cpu = 0;
+	}
 }
 
 static void sdhci_msm_init(struct sdhci_host *host)

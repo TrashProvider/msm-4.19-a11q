@@ -601,20 +601,23 @@ static void cqhci_pm_qos_vote(struct sdhci_host *host, struct mmc_request *mrq)
 	struct mmc_queue_req *mqrq = container_of(mrq, struct mmc_queue_req,
 						  brq.mrq);
 	struct request *req = mmc_queue_req_to_req(mqrq);
+	int cpu = req->cpu;
 
-	sdhci_msm_pm_qos_cpu_vote(host,
-		msm_host->pdata->pm_qos_data.cmdq_latency, req->cpu);
+	if (cpu >= 0) {
+		sdhci_msm_pm_qos_cpu_vote(host,
+			msm_host->pdata->pm_qos_data.cmdq_latency, cpu);
+		mrq->pm_qos_cpu = cpu + 1;
+	}
 }
 
 static void cqhci_pm_qos_unvote(struct sdhci_host *host,
 						struct mmc_request *mrq)
 {
-	struct mmc_queue_req *mqrq = container_of(mrq, struct mmc_queue_req,
-						  brq.mrq);
-	struct request *req = mmc_queue_req_to_req(mqrq);
-
-	/* use async as we're inside an atomic context (soft-irq) */
-	sdhci_msm_pm_qos_cpu_unvote(host, req->cpu, true);
+	if (mrq->pm_qos_cpu > 0) {
+		/* use async as we're inside an atomic context (soft-irq) */
+		sdhci_msm_pm_qos_cpu_unvote(host, mrq->pm_qos_cpu - 1, true);
+		mrq->pm_qos_cpu = 0;
+	}
 }
 
 static void cqhci_post_req(struct mmc_host *host, struct mmc_request *mrq)

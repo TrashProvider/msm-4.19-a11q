@@ -169,6 +169,7 @@ struct mmc_request {
 	bool			cap_cmd_during_tfr;
 
 	int			tag;
+	int			pm_qos_cpu;
 #ifdef CONFIG_MMC_CRYPTO
 	int crypto_key_slot;
 	u64 data_unit_num;
