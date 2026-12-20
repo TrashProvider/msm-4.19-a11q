@@ -2193,6 +2193,19 @@ static int fts_ts_probe(struct spi_device *spi)
         return ret;
     }
 
+    ret = sec_cmd_init(&ts_data->sec, fts_commands, fts_get_array_size(), SEC_CLASS_DEVT_TSP);
+    if (ret < 0) {
+        FTS_ERROR("%s: Failed to sec_cmd_init\n", __func__);
+    }
+#if FTS_USE_ENABLE_NODE
+    if (ret >= 0 && !IS_ERR_OR_NULL(ts_data->sec.fac_dev)) {
+        ret = sysfs_create_link(&ts_data->sec.fac_dev->kobj, &ts_data->input_dev->dev.kobj, "input");
+        if (ret < 0) {
+            FTS_ERROR("%s: Failed to sysfs_create_link\n", __func__);
+        }
+    }
+#endif
+
     FTS_INFO("Touch Screen(SPI BUS) driver probe successfully");
     return 0;
 }
@@ -2215,7 +2228,11 @@ static void fts_ts_shutdown(struct spi_device *spi)
 /* HS70 add for HS70-735 by liufurong at 2019/11/05 end */
 static int fts_ts_remove(struct spi_device *spi)
 {
-    return fts_ts_remove_entry(spi_get_drvdata(spi));
+    struct fts_ts_data *ts_data = spi_get_drvdata(spi);
+
+    if (ts_data && !IS_ERR_OR_NULL(ts_data->sec.fac_dev))
+        sec_cmd_exit(&ts_data->sec, SEC_CLASS_DEVT_TSP);
+    return fts_ts_remove_entry(ts_data);
 }
 
 static const struct spi_device_id fts_ts_id[] = {

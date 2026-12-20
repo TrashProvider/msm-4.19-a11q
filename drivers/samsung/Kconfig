@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+menu "Samsung BSP Support"
+
+config DRV_SAMSUNG
+	bool "Samsung sec class/sysfs support"
+	default n
+	help
+	  Create /sys/class/sec sysfs class for Samsung touchscreen (tsp)
+	  and AFC fast charging interfaces.
+
+endmenu

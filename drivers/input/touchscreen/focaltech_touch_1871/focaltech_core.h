@@ -63,6 +63,7 @@
 #include <linux/kthread.h>
 #include <linux/dma-mapping.h>
 #include "focaltech_common.h"
+#include <linux/input/sec_cmd.h>
 /* hs70 add for HS70-1475 by liufurong at 20191123 start */
 #ifdef CONFIG_HW_INFO
 #include <linux/hw_info.h>
@@ -249,6 +250,7 @@ struct fts_ts_data {
 #endif
 
 /* Huaqin add for HS70-195 add cmd for get IC and binary FW version by gaozhengwei at 2019/10/15 start */
+    struct sec_cmd_data sec;
     int fw_in_binary;
     int fw_in_ic;
 };
@@ -342,6 +344,8 @@ int fts_ex_mode_recovery(struct fts_ts_data *ts_data);
 void fts_irq_disable(void);
 void fts_irq_enable(void);
 
+extern struct sec_cmd fts_commands[];
+extern int fts_get_array_size(void);
 /* HS70 add for HS70-1119 by gaozhengwei at 2019/11/14 start */
 extern struct fts_upgrade *fwupgrade;
 #include "focaltech_flash.h"
