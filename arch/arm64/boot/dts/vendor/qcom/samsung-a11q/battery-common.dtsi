@@ -28,6 +28,7 @@
 };
 
 &pmi632_charger {
+	dpdm-supply = <&qusb_phy>;
 	qcom,battery-data = <&mtp_batterydata>;
 	qcom,chg-term-src = <1>;
 	qcom,chg-term-current-ma = <(-180)>;

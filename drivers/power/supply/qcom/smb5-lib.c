@@ -20,6 +20,9 @@
 #include "step-chg-jeita.h"
 #include "storm-watch.h"
 #include "schgm-flash.h"
+#ifdef CONFIG_AFC
+#include <linux/afc/afc.h>
+#endif
 
 #define smblib_err(chg, fmt, ...)		\
 	pr_err("%s: %s: " fmt, chg->name,	\
@@ -1084,6 +1087,14 @@ void smblib_rerun_apsd(struct smb_charger *chg)
 static const struct apsd_result *smblib_update_usb_type(struct smb_charger *chg)
 {
 	const struct apsd_result *apsd_result = smblib_get_apsd_result(chg);
+
+#ifdef CONFIG_AFC
+	if (chg->real_charger_type == POWER_SUPPLY_TYPE_AFC &&
+	    apsd_result->pst == POWER_SUPPLY_TYPE_USB_DCP) {
+		pr_info("%s: Ignore DCP after AFC\n", __func__);
+		return apsd_result;
+	}
+#endif
 
 	/* if PD is active, APSD is disabled so won't have a valid result */
 	if (chg->pd_active) {
@@ -2691,6 +2702,13 @@ int smblib_dp_dm(struct smb_charger *chg, int val)
 			smblib_hvdcp_set_fsw(chg, QC_9V_BIT);
 		}
 
+#ifdef CONFIG_AFC
+		if (chg->hv_disable) {
+			pr_info("%s: DP_DM_FORCE_9V blocked (hv_disable)\n",
+					__func__);
+			return -EINVAL;
+		}
+#endif
 		rc = smblib_force_vbus_voltage(chg, FORCE_9V_BIT);
 		if (rc < 0)
 			pr_err("Failed to force 9V\n");
@@ -3380,6 +3398,11 @@ int smblib_get_prop_usb_voltage_max(struct smb_charger *chg,
 	case POWER_SUPPLY_TYPE_USB_PD:
 		val->intval = chg->voltage_max_uv;
 		break;
+#ifdef CONFIG_AFC
+	case POWER_SUPPLY_TYPE_AFC:
+		val->intval = (chg->afc_sts == AFC_9V) ? MICRO_9V : MICRO_5V;
+		break;
+#endif
 	default:
 		val->intval = MICRO_5V;
 		break;
@@ -5563,6 +5586,9 @@ void smblib_usb_plugin_locked(struct smb_charger *chg)
 		schedule_delayed_work(&chg->pl_enable_work,
 					msecs_to_jiffies(PL_DELAY_MS));
 	} else {
+#ifdef CONFIG_AFC
+		detach_afc();
+#endif
 		/* Disable SW Thermal Regulation */
 		rc = smblib_set_sw_thermal_regulation(chg, false);
 		if (rc < 0)
@@ -5761,6 +5787,9 @@ static void update_sw_icl_max(struct smb_charger *chg, int pst)
 	 * HVDCP 2/3, handled separately
 	 */
 	if (pst == POWER_SUPPLY_TYPE_USB_HVDCP
+#ifdef CONFIG_AFC
+			|| chg->real_charger_type == POWER_SUPPLY_TYPE_AFC
+#endif
 			|| pst == POWER_SUPPLY_TYPE_USB_HVDCP_3)
 		return;
 
@@ -5815,6 +5844,9 @@ static void update_sw_icl_max(struct smb_charger *chg, int pst)
 static void smblib_handle_apsd_done(struct smb_charger *chg, bool rising)
 {
 	const struct apsd_result *apsd_result;
+#ifdef CONFIG_AFC
+	int typec_mode, rc = 0;
+#endif
 
 	if (!rising)
 		return;
@@ -5836,6 +5868,41 @@ static void smblib_handle_apsd_done(struct smb_charger *chg, bool rising)
 	default:
 		break;
 	}
+
+#ifdef CONFIG_AFC
+	typec_mode = smblib_get_prop_typec_mode(chg);
+	if (apsd_result->bit == DCP_CHARGER_BIT) {
+		if (!typec_rp_med_high(chg, typec_mode)) {
+			if (chg->afc_sts == AFC_INIT && !chg->hv_disable) {
+				smblib_dbg(chg, PR_MISC, "Start AFC\n");
+				vote(chg->usb_icl_votable,
+					SEC_BATTERY_AFC_VOTER, true, 500000);
+				if (chg->chg_param.smb_version ==
+							PMI632_SUBTYPE) {
+					rc = smblib_write(chg,
+						USBIN_ADAPTER_ALLOW_CFG_REG,
+						USBIN_ADAPTER_ALLOW_5V_TO_9V);
+					if (rc < 0)
+						smblib_err(chg,
+							"Couldn't set USBIN_ADAPTER_ALLOW_5V_TO_9V rc=%d\n",
+							rc);
+				}
+				afc_set_voltage(chg->flash_active ?
+							SET_5V : SET_9V);
+			} else {
+				pr_info("%s: Do not start AFC, afc_sts(%d), hv_disable(%d)\n",
+					__func__, chg->afc_sts,
+					chg->hv_disable);
+			}
+		} else if (chg->afc_sts == AFC_INIT && !chg->hv_disable) {
+			smblib_dbg(chg, PR_MISC,
+				"Rp med/high DCP: skip AFC, enable HVDCP\n");
+			chg->afc_sts = NOT_AFC;
+			smblib_hvdcp_detect_enable(chg, true);
+			smblib_rerun_apsd(chg);
+		}
+	}
+#endif
 
 	smblib_dbg(chg, PR_INTERRUPT, "IRQ: apsd-done rising; %s detected\n",
 		   apsd_result->name);
@@ -6230,8 +6297,17 @@ static void typec_src_removal(struct smb_charger *chg)
 
 	chg->qc3p5_detected = false;
 	typec_src_fault_condition_cfg(chg, false);
+#ifdef CONFIG_AFC
+	smblib_hvdcp_detect_enable(chg, false);
+#else
 	smblib_hvdcp_detect_try_enable(chg, false);
+#endif
 	smblib_update_usb_type(chg);
+#ifdef CONFIG_AFC
+	chg->afc_sts = AFC_INIT;
+	vote(chg->usb_icl_votable, SEC_BATTERY_AFC_VOTER, false, 0);
+	vote(chg->fcc_votable, SEC_BATTERY_AFC_VOTER, false, 0);
+#endif
 
 	if (chg->wa_flags & BOOST_BACK_WA) {
 		data = chg->irq_info[SWITCHER_POWER_OK_IRQ].irq_data;
@@ -8308,3 +8384,61 @@ int smblib_deinit(struct smb_charger *chg)
 
 	return 0;
 }
+
+#ifdef CONFIG_AFC
+int is_afc_result(struct smb_charger *chg, int result)
+{
+	if (chg->real_charger_type != POWER_SUPPLY_TYPE_USB_DCP &&
+	    chg->real_charger_type != POWER_SUPPLY_TYPE_AFC) {
+		smblib_err(chg, "cable is not DCP or AFC (%d)\n", result);
+		vote(chg->usb_icl_votable, SEC_BATTERY_AFC_VOTER, false, 0);
+		return 0;
+	}
+
+	smblib_err(chg, "is_afc_result = %d, before afc_sts(%d)\n",
+			result, chg->afc_sts);
+	chg->afc_sts = result;
+
+	if (result == NOT_AFC || result == AFC_FAIL) {
+		if (chg->real_charger_type == POWER_SUPPLY_TYPE_AFC) {
+			smblib_err(chg, "afc_set_voltage() failed\n");
+			vote(chg->usb_icl_votable, SEC_BATTERY_AFC_VOTER,
+					false, 0);
+		} else {
+			smblib_err(chg, "AFC failed, re-enabling HVDCP\n");
+			vote(chg->usb_icl_votable, SEC_BATTERY_AFC_VOTER,
+					false, 0);
+			if (!chg->hv_disable) {
+				smblib_hvdcp_detect_enable(chg, true);
+				smblib_rerun_apsd(chg);
+			}
+		}
+	} else if (result == AFC_5V) {
+		smblib_err(chg, "afc set to 5V\n");
+		smblib_hvdcp_set_fsw(chg, QC_5V_BIT);
+		vote(chg->usb_icl_votable, SEC_BATTERY_AFC_VOTER,
+				true, DCP_CURRENT_UA);
+		vote(chg->usb_icl_votable, SW_ICL_MAX_VOTER, false, 0);
+	} else if (result == AFC_9V) {
+		smblib_err(chg, "afc set to 9V\n");
+		smblib_hvdcp_set_fsw(chg, QC_9V_BIT);
+		vote(chg->usb_icl_votable, SEC_BATTERY_AFC_VOTER,
+				true, AFC_CURRENT_UA);
+		vote(chg->fcc_votable, SEC_BATTERY_AFC_VOTER, true, 2700000);
+		vote(chg->usb_icl_votable, SW_ICL_MAX_VOTER, false, 0);
+	} else if (result == AFC_DISABLE) {
+		smblib_err(chg, "afc disable\n");
+		vote(chg->usb_icl_votable, SEC_BATTERY_AFC_VOTER, false, 0);
+	}
+
+	if (result >= AFC_5V) {
+		chg->real_charger_type = POWER_SUPPLY_TYPE_AFC;
+		if (chg->usb_psy)
+			power_supply_changed(chg->usb_psy);
+		if (chg->batt_psy)
+			power_supply_changed(chg->batt_psy);
+	}
+
+	return 0;
+}
+#endif

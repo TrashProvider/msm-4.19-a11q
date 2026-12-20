@@ -95,7 +95,14 @@ enum print_reason {
 #define SDP_100_MA			100000
 #define SDP_CURRENT_UA			500000
 #define CDP_CURRENT_UA			1500000
+#ifdef CONFIG_AFC
+#define SEC_BATTERY_AFC_VOTER		"SEC_BATTERY_AFC_VOTER"
+#define SEC_BATTERY_DISABLE_HV_VOTER	"SEC_BATTERY_DISABLE_HV_VOTER"
+#define DCP_CURRENT_UA			1800000
+#define AFC_CURRENT_UA			1650000
+#else
 #define DCP_CURRENT_UA			1500000
+#endif
 #define HVDCP_CURRENT_UA		3000000
 #define TYPEC_DEFAULT_CURRENT_UA	900000
 #define TYPEC_MEDIUM_CURRENT_UA		1500000
@@ -617,7 +624,16 @@ struct smb_charger {
 	int			dcin_uv_count;
 	ktime_t			dcin_uv_last_time;
 	int			last_wls_vout;
+#ifdef CONFIG_AFC
+	int			afc_sts;
+	bool			hv_disable;
+	struct delayed_work	flash_active_work;
+#endif
 };
+
+#ifdef CONFIG_AFC
+int is_afc_result(struct smb_charger *chg, int result);
+#endif
 
 int smblib_read(struct smb_charger *chg, u16 addr, u8 *val);
 int smblib_masked_write(struct smb_charger *chg, u16 addr, u8 mask, u8 val);

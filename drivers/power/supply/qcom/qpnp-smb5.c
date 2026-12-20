@@ -23,6 +23,23 @@
 #include "smb5-reg.h"
 #include "smb5-lib.h"
 #include "schgm-flash.h"
+#ifdef CONFIG_AFC
+#include <linux/afc/afc.h>
+
+static void smblib_flash_active_work(struct work_struct *work)
+{
+	struct smb_charger *chg = container_of(work, struct smb_charger,
+		flash_active_work.work);
+
+	if (chg->flash_active) {
+		if (chg->afc_sts == AFC_9V)
+			afc_set_voltage(SET_5V);
+	} else {
+		if (chg->afc_sts == AFC_5V)
+			afc_set_voltage(SET_9V);
+	}
+}
+#endif
 
 static struct smb_params smb5_pmi632_params = {
 	.fcc			= {
@@ -1451,6 +1468,12 @@ static int smb5_usb_main_set_prop(struct power_supply *psy,
 					pr_err("Failed to force 5V\n");
 				else
 					chg->pulse_cnt = 0;
+#ifdef CONFIG_AFC
+				cancel_delayed_work_sync(&chg->flash_active_work);
+				schedule_delayed_work(&chg->flash_active_work,
+					chg->flash_active ? 0 :
+					round_jiffies_relative(msecs_to_jiffies(5000)));
+#endif
 			} else {
 				/* USB absent & flash not-active - vote 100mA */
 				vote(chg->usb_icl_votable, SW_ICL_MAX_VOTER,
@@ -1738,6 +1761,11 @@ static enum power_supply_property smb5_batt_props[] = {
 	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
 	POWER_SUPPLY_PROP_TIME_TO_FULL_NOW,
 	POWER_SUPPLY_PROP_FCC_STEPPER_ENABLE,
+#ifdef CONFIG_AFC
+	POWER_SUPPLY_PROP_HV_CHARGER_STATUS,
+	POWER_SUPPLY_PROP_AFC_RESULT,
+	POWER_SUPPLY_PROP_HV_DISABLE,
+#endif
 };
 
 #define DEBUG_ACCESSORY_TEMP_DECIDEGC	250
@@ -1890,6 +1918,22 @@ static int smb5_batt_get_prop(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_FCC_STEPPER_ENABLE:
 		val->intval = chg->fcc_stepper_enable;
 		break;
+#ifdef CONFIG_AFC
+	case POWER_SUPPLY_PROP_HV_CHARGER_STATUS:
+		val->intval = 0;
+		if (!chg->hv_disable &&
+		    (chg->real_charger_type == POWER_SUPPLY_TYPE_AFC ||
+		     chg->real_charger_type == POWER_SUPPLY_TYPE_USB_HVDCP ||
+		     chg->real_charger_type == POWER_SUPPLY_TYPE_USB_HVDCP_3))
+			val->intval = 1;
+		break;
+	case POWER_SUPPLY_PROP_AFC_RESULT:
+		val->intval = (chg->afc_sts >= AFC_5V) ? 1 : 0;
+		break;
+	case POWER_SUPPLY_PROP_HV_DISABLE:
+		val->intval = chg->hv_disable;
+		break;
+#endif
 	default:
 		pr_err("batt power supply prop %d not supported\n", psp);
 		return -EINVAL;
@@ -1997,6 +2041,22 @@ static int smb5_batt_set_prop(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_FCC_STEPPER_ENABLE:
 		chg->fcc_stepper_enable = val->intval;
 		break;
+#ifdef CONFIG_AFC
+	case POWER_SUPPLY_PROP_AFC_RESULT:
+		is_afc_result(chg, val->intval);
+		break;
+	case POWER_SUPPLY_PROP_HV_DISABLE:
+		if (val->intval == HV_DISABLE) {
+			chg->hv_disable = true;
+			vote(chg->usb_icl_votable, SEC_BATTERY_DISABLE_HV_VOTER,
+					true, DCP_CURRENT_UA);
+		} else {
+			chg->hv_disable = false;
+			vote(chg->usb_icl_votable, SEC_BATTERY_DISABLE_HV_VOTER,
+					false, 0);
+		}
+		break;
+#endif
 	default:
 		rc = -EINVAL;
 	}
@@ -2754,6 +2814,10 @@ static int smb5_init_hw(struct smb5 *chip)
 	/* Disable HVDCP and authentication algorithm if specified in DT */
 	if (chg->hvdcp_disable)
 		smblib_hvdcp_detect_enable(chg, false);
+#ifdef CONFIG_AFC
+	/* Keep HVDCP disabled initially so AFC negotiates first on DCP */
+	smblib_hvdcp_detect_enable(chg, false);
+#endif
 
 	rc = smb5_init_connector_type(chg);
 	if (rc < 0) {
@@ -3637,6 +3701,12 @@ static int smb5_probe(struct platform_device *pdev)
 			"failed to configure extcon capabilities\n");
 		goto cleanup;
 	}
+
+#ifdef CONFIG_AFC
+	chg->hv_disable = get_afc_mode() ? true : false;
+	chg->afc_sts = AFC_INIT;
+	INIT_DELAYED_WORK(&chg->flash_active_work, smblib_flash_active_work);
+#endif
 
 	rc = smb5_init_hw(chip);
 	if (rc < 0) {

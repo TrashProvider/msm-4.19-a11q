@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+menu "Samsung AFC Fast Charge Support"
+
+config AFC
+	bool "Samsung GPIO AFC fast charge driver"
+	depends on DRV_SAMSUNG
+	default n
+	help
+	  Enable Samsung Adaptive Fast Charging (AFC) bit-banged GPIO
+	  protocol driver for PMI632/SMB5 platforms.
+
+config AFC_ENUM
+	bool "Samsung AFC power_supply property support"
+	depends on AFC
+	default y
+	help
+	  Enable POWER_SUPPLY_PROP_AFC_RESULT / HV_DISABLE / HV_CHARGER_STATUS
+	  properties for AFC charger negotiation.
+
+endmenu
