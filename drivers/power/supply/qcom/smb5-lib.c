@@ -349,25 +349,30 @@ static void smblib_notify_usb_host(struct smb_charger *chg, bool enable)
 	int rc = 0;
 
 	if (enable) {
-		smblib_dbg(chg, PR_OTG, "enabling VBUS in OTG mode\n");
-		rc = smblib_masked_write(chg, DCDC_CMD_OTG_REG,
-					OTG_EN_BIT, OTG_EN_BIT);
-		if (rc < 0) {
-			smblib_err(chg,
-				"Couldn't enable VBUS in OTG mode rc=%d\n", rc);
-			return;
+		if (!chg->vbus_vreg) {
+			smblib_dbg(chg, PR_OTG, "enabling VBUS in OTG mode\n");
+			rc = smblib_masked_write(chg, DCDC_CMD_OTG_REG,
+						OTG_EN_BIT, OTG_EN_BIT);
+			if (rc < 0) {
+				smblib_err(chg,
+					"Couldn't enable VBUS in OTG mode rc=%d\n",
+					rc);
+				return;
+			}
 		}
 
 		smblib_notify_extcon_props(chg, EXTCON_USB_HOST);
 	} else {
-		smblib_dbg(chg, PR_OTG, "disabling VBUS in OTG mode\n");
-		rc = smblib_masked_write(chg, DCDC_CMD_OTG_REG,
-					OTG_EN_BIT, 0);
-		if (rc < 0) {
-			smblib_err(chg,
-				"Couldn't disable VBUS in OTG mode rc=%d\n",
-				rc);
-			return;
+		if (!chg->vbus_vreg) {
+			smblib_dbg(chg, PR_OTG, "disabling VBUS in OTG mode\n");
+			rc = smblib_masked_write(chg, DCDC_CMD_OTG_REG,
+						OTG_EN_BIT, 0);
+			if (rc < 0) {
+				smblib_err(chg,
+					"Couldn't disable VBUS in OTG mode rc=%d\n",
+					rc);
+				return;
+			}
 		}
 	}
 
@@ -6062,6 +6067,9 @@ static void typec_src_fault_condition_cfg(struct smb_charger *chg, bool src)
 	int rc;
 	u8 mask = USBIN_MID_COMP_FAULT_EN_BIT | USBIN_COLLAPSE_FAULT_EN_BIT;
 
+	if (chg->chg_param.smb_version == PMI632_SUBTYPE)
+		return;
+
 	rc = smblib_masked_write(chg, OTG_FAULT_CONDITION_CFG_REG, mask,
 					src ? 0 : mask);
 	if (rc < 0)
@@ -6074,10 +6082,15 @@ static void typec_sink_insertion(struct smb_charger *chg)
 	int rc;
 
 	typec_src_fault_condition_cfg(chg, true);
-	rc = smblib_set_charge_param(chg, &chg->param.freq_switcher,
+	if (chg->chg_param.smb_version == PMI632_SUBTYPE) {
+		vote(chg->usb_icl_votable, OTG_VOTER, true, 0);
+	} else {
+		rc = smblib_set_charge_param(chg, &chg->param.freq_switcher,
 					chg->chg_freq.freq_above_otg_threshold);
-	if (rc < 0)
-		dev_err(chg->dev, "Error in setting freq_boost rc=%d\n", rc);
+		if (rc < 0)
+			dev_err(chg->dev, "Error in setting freq_boost rc=%d\n",
+				rc);
+	}
 
 	if (chg->use_extcon) {
 		smblib_notify_usb_host(chg, true);
@@ -6266,10 +6279,15 @@ static void typec_sink_removal(struct smb_charger *chg)
 	int rc;
 
 	typec_src_fault_condition_cfg(chg, false);
-	rc = smblib_set_charge_param(chg, &chg->param.freq_switcher,
+	if (chg->chg_param.smb_version == PMI632_SUBTYPE) {
+		vote(chg->usb_icl_votable, OTG_VOTER, false, 0);
+	} else {
+		rc = smblib_set_charge_param(chg, &chg->param.freq_switcher,
 					chg->chg_freq.freq_removal);
-	if (rc < 0)
-		dev_err(chg->dev, "Error in setting freq_removal rc=%d\n", rc);
+		if (rc < 0)
+			dev_err(chg->dev, "Error in setting freq_removal rc=%d\n",
+				rc);
+	}
 
 	if (chg->use_extcon) {
 		if (chg->otg_present)
@@ -6443,6 +6461,8 @@ static void typec_src_removal(struct smb_charger *chg)
 static void typec_mode_unattached(struct smb_charger *chg)
 {
 	vote(chg->usb_icl_votable, SW_ICL_MAX_VOTER, true, USBIN_100MA);
+	if (chg->chg_param.smb_version == PMI632_SUBTYPE)
+		vote(chg->usb_icl_votable, OTG_VOTER, false, 0);
 }
 
 static void smblib_handle_rp_change(struct smb_charger *chg, int typec_mode)
@@ -6684,12 +6704,15 @@ irqreturn_t typec_attach_detach_irq_handler(int irq, void *data)
 					msecs_to_jiffies(1000));
 	}
 
-	rc = smblib_masked_write(chg, USB_CMD_PULLDOWN_REG,
-			EN_PULLDOWN_USB_IN_BIT,
-			attached ?  0 : EN_PULLDOWN_USB_IN_BIT);
-	if (rc < 0)
-		smblib_err(chg, "Couldn't configure pulldown on USB_IN rc=%d\n",
+	if (chg->chg_param.smb_version != PMI632_SUBTYPE) {
+		rc = smblib_masked_write(chg, USB_CMD_PULLDOWN_REG,
+				EN_PULLDOWN_USB_IN_BIT,
+				attached ?  0 : EN_PULLDOWN_USB_IN_BIT);
+		if (rc < 0)
+			smblib_err(chg,
+				"Couldn't configure pulldown on USB_IN rc=%d\n",
 				rc);
+	}
 
 	power_supply_changed(chg->usb_psy);
 

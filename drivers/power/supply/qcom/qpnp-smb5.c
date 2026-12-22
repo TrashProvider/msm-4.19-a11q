@@ -3722,14 +3722,17 @@ static int smb5_probe(struct platform_device *pdev)
 	 * Hence, register vbus and vconn regulators for PD supported designs
 	 * only.
 	 */
-	if (!chg->pd_not_supported) {
+	if (!chg->pd_not_supported ||
+			chg->chg_param.smb_version == PMI632_SUBTYPE) {
 		rc = smb5_init_vbus_regulator(chip);
 		if (rc < 0) {
 			pr_err("Couldn't initialize vbus regulator rc=%d\n",
 				rc);
 			goto cleanup;
 		}
+	}
 
+	if (!chg->pd_not_supported) {
 		rc = smb5_init_vconn_regulator(chip);
 		if (rc < 0) {
 			pr_err("Couldn't initialize vconn regulator rc=%d\n",
