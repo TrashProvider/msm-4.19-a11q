@@ -15,6 +15,14 @@ config ZRAM
 
 	  See Documentation/blockdev/zram.txt for more information.
 
+config ZRAM_DEFAULT_COMP_ALGORITHM
+	string "Default ZRAM compression algorithm"
+	depends on ZRAM
+	default "lzo-rle"
+	help
+	  Default compression algorithm for zram devices (e.g. "lz4",
+	  "lzo-rle", "zstd").
+
 config ZRAM_DEDUP
 	bool "Deduplication support for ZRAM data"
 	depends on ZRAM

@@ -1597,7 +1597,7 @@ static int fb_notifier_callback(struct notifier_block *self,
                                   fb_notif);
 
     if (!(event == FB_EARLY_EVENT_BLANK || event == FB_EVENT_BLANK)) {
-        FTS_INFO("event(%lu) do not need process\n", event);
+        FTS_DEBUG("event(%lu) do not need process\n", event);
         return 0;
     }
 
@@ -1620,7 +1620,7 @@ static int fb_notifier_callback(struct notifier_block *self,
         }
         break;
     default:
-        FTS_INFO("FB BLANK(%d) do not need process\n", *blank);
+        FTS_DEBUG("FB BLANK(%d) do not need process\n", *blank);
         break;
     }
 
